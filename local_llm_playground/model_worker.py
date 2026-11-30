@@ -2,8 +2,48 @@
 import multiprocessing
 import os
 import threading
+from contextlib import closing
 
 import psutil
+
+
+def lfm_chat_formatter(model):
+    from llama_cpp.llama_chat_format import Jinja2ChatFormatter
+
+    template = model.metadata.get("tokenizer.chat_template", "")
+    if "enable_thinking" not in template:
+        raise ValueError("Use an LFM3 GGUF with Liquid AI's Thinking chat template.")
+    bos, eos = model.token_bos(), model.token_eos()
+    return Jinja2ChatFormatter(
+        template=template,
+        bos_token=model.detokenize([bos], special=True).decode("utf-8") if bos >= 0 else "",
+        eos_token=model.detokenize([eos], special=True).decode("utf-8") if eos >= 0 else "",
+        stop_token_ids=[eos] if eos >= 0 else None,
+    )
+
+
+def lfm_chat_completion(model, formatter, enable_thinking, **request):
+    from llama_cpp.llama_chat_format import chat_formatter_to_chat_completion_handler
+
+    starts_inside_thinking = False
+
+    def format_prompt(**options):
+        nonlocal starts_inside_thinking
+        result = formatter(**options, enable_thinking=enable_thinking)
+        starts_inside_thinking = result.prompt.rstrip().endswith("<think>")
+        return result
+
+    handler = chat_formatter_to_chat_completion_handler(format_prompt)
+    with closing(handler(llama=model, **request)) as chunks:
+        for chunk in chunks:
+            delta = (chunk.get("choices") or [{}])[0].get("delta", {})
+            content = delta.get("content")
+            if starts_inside_thinking and content:
+                # The generated stream starts after the template's opening tag.
+                if not content.lstrip().startswith("<think>"):
+                    delta["content"] = "<think>" + content
+                starts_inside_thinking = False
+            yield chunk
 
 
 def _serve(connection, settings, parent_pid, parent_created):
@@ -25,6 +65,7 @@ def _serve(connection, settings, parent_pid, parent_created):
     try:
         from llama_cpp import Llama
         model = Llama(**settings)
+        formatter = None
         connection.send(("ready", None))
         while True:
             operation, value = connection.recv()
@@ -32,7 +73,13 @@ def _serve(connection, settings, parent_pid, parent_created):
                 if operation == "tokenize":
                     connection.send(("result", model.tokenize(value)))
                 elif operation == "generate":
-                    chunks = model.create_chat_completion(**value)
+                    template_thinking = value.pop("template_thinking", None)
+                    if template_thinking is None:
+                        chunks = model.create_chat_completion(**value)
+                    else:
+                        if formatter is None:
+                            formatter = lfm_chat_formatter(model)
+                        chunks = lfm_chat_completion(model, formatter, template_thinking, **value)
                     try:
                         for chunk in chunks:
                             connection.send(("chunk", chunk))

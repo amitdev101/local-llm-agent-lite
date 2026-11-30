@@ -102,7 +102,8 @@ export function initConversationTools(hooks) {
       for (const message of chat.messages) {
         const author = text(message.type === "user" ? "exportUser" : "exportAssistant");
         const status = ["error", "interrupted"].includes(message.status) ? ` (${text(message.status === "error" ? "responseFailed" : "responseStopped")})` : "";
-        sections.push(`## ${author}${status}\n\n${message.content}`);
+        const content = message.type === "assistant" ? hooks.answerText(message.content) : message.content;
+        sections.push(`## ${author}${status}\n\n${content}`);
       }
       const name = chat.title.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 70).replace(/^-+|-+$/g, "") || "chat";
       downloadFile(`${name}.md`, sections.join("\n\n") + "\n", "text/markdown;charset=utf-8");

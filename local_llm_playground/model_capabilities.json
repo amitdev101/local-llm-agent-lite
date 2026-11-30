@@ -1,4 +1,9 @@
 {
   "Qwen3-1.7B-Q8_0.gguf": "supported",
-  "Qwen3-4B-Q4_K_M.gguf": "supported"
+  "Qwen3-4B-Q4_K_M.gguf": "supported",
+  "LFM3-1.7B-Q4_K_M.gguf": "lfm3",
+  "LFM3-1.7B-Q6_K.gguf": "lfm3",
+  "LFM3-1.7B-Q8_0.gguf": "lfm3",
+  "LFM3-1.7B-BF16.gguf": "lfm3",
+  "LFM3-1.7B-QAD-Q4_0.gguf": "lfm3"
 }

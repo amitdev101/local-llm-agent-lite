@@ -80,6 +80,7 @@ DEFAULTS = {
     "repeat_penalty": 1.0,
     "seed": -1,
     "thinking": False,
+    "lfm_thinking": None,
     "system_prompt": "",
 }
 
@@ -113,17 +114,45 @@ def write_config(values: dict, *, remember_model: bool = False) -> dict:
         return config
 
 
-def thinking_support(model_path: str) -> str:
-    """Explicit support for this app's /think and /no_think soft switch."""
+def thinking_capability(model_path: str) -> str:
+    """Look up the model's configured reasoning protocol by GGUF filename."""
     try:
         entries = json.loads(MODEL_CAPABILITIES.read_text(encoding="utf-8"))
         if not isinstance(entries, dict):
             return "unknown"
         name = Path(model_path.replace("\\", "/")).name.casefold()
         value = next((value for key, value in entries.items() if key.casefold() == name), "unknown")
-        return value if isinstance(value, str) and value in {"supported", "unsupported", "unknown"} else "unknown"
+        return value if isinstance(value, str) and value in {"supported", "unsupported", "unknown", "lfm3"} else "unknown"
     except (OSError, ValueError):
         return "unknown"
+
+
+def thinking_support(model_path: str) -> str:
+    capability = thinking_capability(model_path)
+    return "supported" if capability == "lfm3" else capability
+
+
+def model_thinking_settings(model_path: str) -> dict:
+    capability = thinking_capability(model_path) if model_path else "unknown"
+    return {
+        "thinking_support": "supported" if capability == "lfm3" else capability,
+        "thinking_default": capability == "lfm3",
+    }
+
+
+def restore_lfm_thinking(message: dict) -> dict:
+    metrics = message.get("metrics")
+    if not isinstance(metrics, dict) or metrics.get("thinking_support") != "unknown":
+        return message
+    content = message.get("content", "")
+    if not isinstance(content, str):
+        return message
+    reasoning, end, _ = content.partition("</think>")
+    model = metrics.get("model")
+    if end and "<think>" not in reasoning and isinstance(model, str) and thinking_capability(model) == "lfm3":
+        return {**message, "content": "<think>" + content,
+                "metrics": {**metrics, "thinking": True, "thinking_support": "supported"}}
+    return message
 
 
 def chat_path(chat_id: str) -> Path:
@@ -200,7 +229,8 @@ def chat_view(chat_id: str) -> dict:
                 generation_request["web_query"] = event["web_query"]
             messages.append({**event, "id": generation_request["request_id"], "request": generation_request})
         elif kind == "assistant":
-            messages.append({**event, "id": event.get("message_id") or f"legacy-{index}", "request": generation_request})
+            messages.append({**restore_lfm_thinking(event), "id": event.get("message_id") or f"legacy-{index}",
+                             "request": generation_request})
     for message in messages:
         message.pop("bookmarked", None)
         if message["type"] == "assistant" and message["id"] in bookmarks and message.get("status", "complete") == "complete":
@@ -255,7 +285,7 @@ class ModelRuntime:
                 self.error = "The model worker stopped. Load the model again to continue."
                 model_path = ""
             return {"status": "generating" if state == "ready" and self.generation_lock.locked() else state,
-                    "model_path": model_path, "thinking_support": thinking_support(model_path) if model_path else "unknown",
+                    "model_path": model_path, **model_thinking_settings(model_path),
                     "loaded_settings": dict(self.loaded_settings) if model_path else {}, "error": self.error,
                     "auto_load_suppressed": self.auto_load_suppressed,
                     "unloaded_for_idle": self.unloaded_for_idle,
@@ -440,6 +470,7 @@ class UnloadRequest(BaseModel):
 class ResponseSettings(BaseModel):
     system_prompt: str = ""
     thinking: bool = False
+    lfm_thinking: bool | None = None
     temperature: float = Field(0.0, ge=0.0, le=2.0)
     top_p: float = Field(0.95, ge=0.0, le=1.0)
     top_k: int = Field(40, ge=0, le=1000)
@@ -501,6 +532,7 @@ class SettingsUpdate(BaseModel):
     idle_unload_minutes: int | None = Field(None, ge=0, le=1440)
     system_prompt: str | None = None
     thinking: bool | None = None
+    lfm_thinking: bool | None = None
     temperature: float | None = Field(None, ge=0.0, le=2.0)
     top_p: float | None = Field(None, ge=0.0, le=1.0)
     top_k: int | None = Field(None, ge=0, le=1000)
@@ -693,7 +725,7 @@ def models() -> list[dict]:
         "path": str(path.resolve()),
         "name": path.name,
         "size": path.stat().st_size,
-        "thinking_support": thinking_support(str(path)),
+        **model_thinking_settings(str(path)),
     } for path in sorted((PROJECT_ROOT / "models").glob("*.gguf"))]
 
 
@@ -770,7 +802,10 @@ def token_usage(chat_id: str | None = None) -> dict:
 
 @app.patch("/api/settings")
 def save_settings(values: SettingsUpdate) -> dict:
-    return write_config(values.model_dump(exclude_unset=True, exclude_none=True))
+    changes = values.model_dump(exclude_unset=True, exclude_none=True)
+    if "lfm_thinking" in values.model_fields_set:
+        changes["lfm_thinking"] = values.lfm_thinking
+    return write_config(changes)
 
 
 @app.post("/api/model/load")
@@ -1173,8 +1208,11 @@ def prepare_context(request: GenerateRequest, saved: list[dict], web_sources: li
     visible_message = request.message.strip()
     if not visible_message:
         raise HTTPException(400, "Enter a message")
-    support = thinking_support(runtime.model_path)
-    thinking_enabled = support == "supported" and request.thinking
+    capability = thinking_capability(runtime.model_path)
+    support = "supported" if capability == "lfm3" else capability
+    thinking_enabled = request.lfm_thinking is not False if capability == "lfm3" else (
+        capability == "supported" and request.thinking
+    )
     effective_message = visible_message
     messages = []
     access = request.tool_access
@@ -1188,7 +1226,7 @@ def prepare_context(request: GenerateRequest, saved: list[dict], web_sources: li
         excerpts = [{"source": index, "title": source["title"], "text": source["snippet"]}
                     for index, source in enumerate(web_sources, start=1)]
         effective_message += "\n\nWeb search excerpts (JSON):\n" + json.dumps(excerpts, ensure_ascii=False)
-    if support == "supported":
+    if capability == "supported":
         directive = "/think" if thinking_enabled else "/no_think"
         effective_message += f"\n\n{directive}"
     system = "\n\n".join(part for part in (tool_prompt, request.system_prompt.strip(), web_prompt) if part)
@@ -1215,7 +1253,8 @@ def prepare_context(request: GenerateRequest, saved: list[dict], web_sources: li
         del messages[system_count:system_count + 2]
         trimmed_messages += 2
     return {"messages": messages, "context_size": context_size, "trimmed_messages": trimmed_messages,
-            "thinking": thinking_enabled, "thinking_support": support, "tool_tokens": tool_tokens}
+            "thinking": thinking_enabled, "thinking_support": support, "tool_tokens": tool_tokens,
+            "template_thinking": thinking_enabled if capability == "lfm3" else None}
 
 
 @app.post("/api/context-preview")
@@ -1410,6 +1449,8 @@ def generate(chat_id: str, request: GenerateRequest) -> StreamingResponse:
                 "seed": request.seed,
                 "stream": True,
             }
+            if context["template_thinking"] is not None:
+                kwargs["template_thinking"] = context["template_thinking"]
             if workspace and not runtime.cancel.is_set():
                 tool_stream = workspace.run(runtime.llm, kwargs, runtime.cancel, estimate_prompt_tokens,
                                             context_size, context["tool_tokens"])

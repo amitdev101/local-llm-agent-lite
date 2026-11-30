@@ -1,5 +1,5 @@
-import { applyTheme, initThemes, text, refreshThemeContent } from "./theme.js?v=21";
-import { initEnhancements } from "./enhancements.js?v=18";
+import { applyTheme, initThemes, text, refreshThemeContent } from "./theme.js?v=23";
+import { initEnhancements } from "./enhancements.js?v=20";
 
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
@@ -34,10 +34,12 @@ let idleUnloadMinutes = 0;
 let unloadedForIdle = false;
 let availableModels = [];
 let loadedThinkingSupport = "unknown";
+let loadedThinkingDefault = false;
 let loadedModelSettings = {};
 let modelLoadProfiles = {};
 let thinkingPreference = false;
-let responseDefaults = { ...defaults, system_prompt: "", thinking: false };
+let lfmThinkingPreference = null;
+let responseDefaults = { ...defaults, system_prompt: "", thinking: false, lfm_thinking: null };
 let responseSettingsBaseline = "";
 let responseSettingsTimer = null;
 let responseRevision = 0;
@@ -120,7 +122,7 @@ function responseSettingsChanged() {
 function restoreResponseSettings(settings = responseDefaults) {
   let saved = null;
   try { saved = JSON.parse(readBrowserState(responseKey())); } catch (_) {}
-  const base = { ...(activeChat ? { ...defaults, system_prompt: "", thinking: false } : responseDefaults), ...settings };
+  const base = { ...(activeChat ? { ...defaults, system_prompt: "", thinking: false, lfm_thinking: null } : responseDefaults), ...settings };
   applySettings({ ...base, ...(saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {}) });
   if (saved?._inputs) for (const id of responseInputIds()) if (typeof saved._inputs[id] === "string") ui[id].value = saved._inputs[id];
   responseSettingsBaseline = serializeResponseSettings();
@@ -362,24 +364,26 @@ function readableModelName(path) {
 
 function selectedModelPath() { return ui.customModel.value.trim() || ui.quickModelSelect.value; }
 
-function selectedThinkingSupport() {
-  const support = runtimeModelMatchesSelection() ? loadedThinkingSupport
-    : availableModels.find(model => model.path === selectedModelPath())?.thinking_support;
-  return ["supported", "unsupported"].includes(support) ? support : "unknown";
+function selectedThinkingModel() {
+  return runtimeModelMatchesSelection() ? { thinking_support: loadedThinkingSupport, thinking_default: loadedThinkingDefault }
+    : availableModels.find(model => model.path === selectedModelPath());
 }
 
 function updateThinkingControls() {
-  const support = selectedThinkingSupport();
+  const model = selectedThinkingModel();
+  const support = ["supported", "unsupported"].includes(model?.thinking_support) ? model.thinking_support : "unknown";
   const selected = Boolean(selectedModelPath());
   const supported = selected && support === "supported";
-  const helpKey = !selected ? "thinkingNoModel" : support === "supported" ? "thinkingHelp"
+  const defaultOn = model?.thinking_default === true;
+  const thinking = supported && (defaultOn ? lfmThinkingPreference !== false : thinkingPreference);
+  const helpKey = !selected ? "thinkingNoModel" : support === "supported" ? (defaultOn ? "thinkingDefaultOnHelp" : "thinkingHelp")
     : support === "unsupported" ? "thinkingUnsupportedHelp" : "thinkingUnknownHelp";
   const help = text(helpKey);
-  ui.thinking.checked = ui.quickThinking.checked = supported && thinkingPreference;
+  ui.thinking.checked = ui.quickThinking.checked = thinking;
   ui.thinking.disabled = ui.quickThinking.disabled = !supported || loadingModel || unloadingModel || ["loading", "unloading"].includes(runtimeStatus);
   ui.thinkingState.textContent = text(!selected ? "thinkingUnavailable"
     : support === "unknown" ? "thinkingUnknown" : support === "unsupported" ? "thinkingUnavailable"
-    : thinkingPreference ? "thinkingOn" : "thinkingOff");
+    : thinking ? "thinkingOn" : "thinkingOff");
   ui.thinkingHelp.textContent = ui.thinkingSupportHelp.textContent = help;
   ui.thinkingControl.title = ui.quickThinking.title = ui.thinking.title = help;
   ui.thinkingControl.dataset.support = supported ? "supported" : support;
@@ -594,7 +598,10 @@ function messageElement(role, content = "", metrics = null, status = "complete",
     edit.onclick = () => {
       if (!edit.disabled && request) enhancements?.editPrompt({ chatId: activeChat, messageId: wrapper.messageId, message: request.message, request });
     };
-    wrapper.querySelector(".copy-response").onclick = async () => { await navigator.clipboard.writeText(wrapper.dataset.raw || ""); showToast(text("copiedResponse")); };
+    wrapper.querySelector(".copy-response").onclick = async () => {
+      await navigator.clipboard.writeText(splitThinking(wrapper.dataset.raw || "").answer.trim());
+      showToast(text("copiedResponse"));
+    };
     wrapper.querySelector(".regenerate").onclick = () => {
       if (wrapper.querySelector(".regenerate").disabled) return;
       const retry = ["error", "interrupted"].includes(wrapper.dataset.status);
@@ -1002,6 +1009,7 @@ function generationValues() {
   return {
     system_prompt: ui.systemPrompt.value,
     thinking: thinkingPreference,
+    lfm_thinking: lfmThinkingPreference,
     temperature: Number(ui.temperatureNumber.value),
     top_p: Number(ui.topP.value), top_k: Number(ui.topK.value), min_p: Number(ui.minP.value),
     repeat_penalty: Number(ui.repeatPenalty.value), seed: Number(ui.seed.value)
@@ -1012,6 +1020,7 @@ function applySettings(settings) {
   ui.systemPrompt.value = settings.system_prompt || "";
   ui.systemPreset.value = [...ui.systemPreset.options].some(option => option.value === ui.systemPrompt.value) ? ui.systemPrompt.value : "custom";
   thinkingPreference = Boolean(settings.thinking);
+  lfmThinkingPreference = typeof settings.lfm_thinking === "boolean" ? settings.lfm_thinking : null;
   ui.temperature.value = settings.temperature ?? 0;
   ui.temperatureNumber.value = settings.temperature ?? 0;
   ui.topP.value = settings.top_p ?? .95; ui.topK.value = settings.top_k ?? 40;
@@ -1130,6 +1139,7 @@ function updateModelStatus(status, settings = {}) {
   if (!loadedModelPath) loadedModelSettings = {};
   if (loadedModelSettings.context_size && Number(previousContext) !== Number(loadedModelSettings.context_size)) updateContext();
   loadedThinkingSupport = status.thinking_support || "unknown";
+  loadedThinkingDefault = status.thinking_default === true;
   if (status.status === "error" && status.error && ui.modelLoadError.hidden) showModelError(status.error, true);
   setStatus(status.status, status.error || "");
   if (loadedModelPath) {
@@ -1778,8 +1788,14 @@ ui.prompt.onkeydown = event => {
 };
 ui.temperature.oninput = () => { ui.temperatureNumber.value = ui.temperature.value; responseSettingsChanged(); };
 ui.temperatureNumber.oninput = () => { ui.temperature.value = Math.max(0, Math.min(2, Number(ui.temperatureNumber.value))); responseSettingsChanged(); };
-ui.thinking.onchange = () => { if (!ui.thinking.disabled) { thinkingPreference = ui.thinking.checked; responseSettingsChanged(); } else updateLabels(); };
-ui.quickThinking.onchange = () => { if (!ui.quickThinking.disabled) { thinkingPreference = ui.quickThinking.checked; responseSettingsChanged(); } else updateLabels(); };
+function changeThinking(input) {
+  if (input.disabled) { updateLabels(); return; }
+  if (selectedThinkingModel()?.thinking_default) lfmThinkingPreference = input.checked;
+  else thinkingPreference = input.checked;
+  responseSettingsChanged();
+}
+ui.thinking.onchange = () => changeThinking(ui.thinking);
+ui.quickThinking.onchange = () => changeThinking(ui.quickThinking);
 ui.systemPrompt.oninput = () => { ui.systemPreset.value = "custom"; responseSettingsChanged(); };
 ui.systemPreset.onchange = () => { if (ui.systemPreset.value !== "custom") ui.systemPrompt.value = ui.systemPreset.value; responseSettingsChanged(); };
 for (const field of [ui.topP, ui.topK, ui.minP, ui.repeatPenalty, ui.seed]) field.oninput = responseSettingsChanged;
@@ -1862,6 +1878,7 @@ restorePromptQueues();
 initDrafts();
 await initThemes();
 enhancements = initEnhancements({ api, text, refreshThemeContent, notify: showToast, resize: resizePrompt, send: () => send(),
+  answerText: content => splitThinking(content).answer.trim(),
   getState: () => ({ chatId: activeChat, draft: ui.prompt.value, attachments: draftFiles, settings: generationValues(), generating, chatReadOnly: activeChatVisibility() !== "active",
     canQueuePrompt: canQueueDraft(), queuePending: promptQueues.has(activeChat),
     modelBusy: loadingModel || unloadingModel || ["loading", "unloading", "generating"].includes(runtimeStatus), hasModels: Boolean(availableModels.length || selectedModelPath()) }),

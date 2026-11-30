@@ -256,8 +256,8 @@ input[type="range"] { padding: 0; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #addonsTitle { margin-top: 0; font-size: inherit; }
 .addon-card {
-  --addon-border: color-mix(in srgb, var(--line) 78%, var(--text));
-  --addon-control-border: color-mix(in srgb, var(--line) 58%, var(--text));
+  --addon-border: color-mix(in oklab, var(--line) 78%, var(--text));
+  --addon-control-border: color-mix(in oklab, var(--line), var(--text));
   margin-top: 10px;
   padding: 12px 14px;
   background: var(--panel-2);
@@ -265,6 +265,7 @@ input[type="range"] { padding: 0; }
   border-radius: var(--button-radius);
 }
 .addon-controls { display: flex; align-items: center; gap: 10px; }
+.addon-card h3, .addon-card h4 { margin: 0; font-size: inherit; }
 .addon-card .switch { margin: 0; }
 .addon-card .switch input { min-height: 100%; }
 .addon-card .switch input:not(:checked) + span { box-shadow: inset 0 0 0 1px var(--addon-control-border); }
@@ -272,24 +273,75 @@ input[type="range"] { padding: 0; }
 .addon-status { color: var(--muted); font-size: 12px; text-align: right; }
 .addon-card code { white-space: normal; overflow-wrap: anywhere; }
 .addon-option {
-  border-top: 1px solid color-mix(in srgb, var(--line) 92%, var(--text));
+  border-top: 1px solid color-mix(in oklab, var(--line) 92%, var(--text));
   margin-top: 14px;
   padding-top: 14px;
 }
 .addon-option > .settings-actions { margin-top: 8px; }
 .addon-option .settings-actions .text-button { margin-top: 0; padding-inline: 8px; }
-.addon-card .secondary-button,
-.addon-option .searxng-methods button[aria-pressed="false"] {
+.addon-card .secondary-button {
   background: var(--panel-2);
   border-color: var(--addon-control-border);
 }
-.addon-card .secondary-button:not(:disabled):hover,
-.addon-option .searxng-methods button[aria-pressed="false"]:not(:disabled):hover {
+.addon-card .secondary-button:not(:disabled, [aria-disabled="true"]):hover {
   background: var(--panel-3);
 }
-.addon-card .tool-field input { border-color: var(--addon-control-border); }
+.addon-card button[aria-disabled="true"] { opacity: .65; cursor: default; }
+.addon-card .tool-field input:not([aria-invalid="true"]) { border-color: var(--addon-control-border); }
+.addon-feedback:empty { margin: 0; }
+.addon-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; }
+.addon-progress progress { inline-size: 8rem; max-inline-size: 100%; }
+@media (prefers-reduced-motion: reduce) {
+  .addon-progress progress { display: none; }
+}
+.searxng-methods { min-inline-size: 0; margin: 10px 0 0; padding: 0; border: 0; }
+.searxng-methods legend { margin-bottom: 6px; padding: 0; color: var(--muted); font-size: 12px; }
+.searxng-method-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.searxng-methods label {
+  display: flex;
+  flex: 1 1 135px;
+  align-items: center;
+  gap: 8px;
+  min-block-size: var(--control-height);
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--addon-control-border);
+  border-radius: var(--button-radius);
+  color: var(--text);
+  font-size: inherit;
+  cursor: pointer;
+}
+.searxng-methods label:has(input:checked) { background: var(--panel-3); font-weight: 600; }
+.searxng-methods label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+.searxng-methods label:has(input:focus-visible) input { outline: none; }
+.searxng-methods label:has(input:disabled) { opacity: .65; cursor: default; }
+.searxng-methods input[type="radio"] {
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  cursor: inherit;
+}
+@media (pointer: coarse) {
+  .searxng-methods label { min-block-size: 48px; }
+}
 .addon-option details, .addon-option a { margin-top: 8px; font-size: 13px; }
 .addon-option a:not([hidden]) { display: inline-block; color: var(--accent); }
+@media (forced-colors: active) {
+  .addon-card { --addon-border: CanvasText; --addon-control-border: ButtonText; }
+  .addon-option { border-color: CanvasText; }
+  .addon-card .switch span { border: 1px solid ButtonText; }
+  .addon-card .switch span::after { background: ButtonText; border: 1px solid ButtonText; }
+  .addon-card .switch input:checked + span { background: Highlight; }
+  .addon-card .switch input:checked + span::after { background: HighlightText; border-color: HighlightText; }
+  .searxng-methods label:has(input:checked) { border-color: Highlight; }
+  .searxng-methods label:has(input:focus-visible),
+  .addon-card :focus-visible,
+  .addon-card .switch input:focus-visible + span { outline-color: Highlight; }
+  .addon-option a:not([hidden]) { color: LinkText; }
+}
 .tool-field { display: grid; gap: 6px; margin-top: 12px; }
 .tool-field label { font-size: 13px; }
 .tool-field input { width: 100%; }
@@ -336,7 +388,7 @@ input[type="range"] { padding: 0; }
 .workbench-dialog h2 { margin: 0; font-size: 20px; }
 .workbench-dialog header { position: sticky; top: 0; background: var(--panel); z-index: 1; margin-bottom: 16px; }
 .workbench-dialog footer { justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
-.workbench-dialog input, .workbench-dialog textarea { width: 100%; min-width: 0; border: 1px solid var(--line); background: var(--panel-2); border-radius: var(--button-radius); padding: 12px; margin-block: 8px; }
+.workbench-dialog input, .workbench-dialog textarea, .library-profile-fields select { width: 100%; min-width: 0; border: 1px solid var(--line); background: var(--panel-2); border-radius: var(--button-radius); padding: 12px; margin-block: 8px; }
 .workbench-dialog textarea { min-height: 220px; resize: vertical; line-height: 1.6; }
 #comparisonDialog { width: min(1080px, calc(100vw - 32px)); }
 .comparison-answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
@@ -348,7 +400,6 @@ input[type="range"] { padding: 0; }
 .tool-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 16px; }
 .tool-tabs button { border: 1px solid var(--line); background: transparent; padding: 9px 12px; }
 .tool-tabs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.searxng-methods { margin-block: 8px; }
 .library-item { padding: 16px 0; border-bottom: 1px solid var(--line); }
 .library-item summary { cursor: pointer; padding-block: 6px; font-weight: 600; }
 .library-preview { overflow: auto; max-height: 200px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font: 12px/1.6 var(--font-mono); }
@@ -389,7 +440,7 @@ button.usage-name:hover { background: var(--panel-3); text-decoration: underline
 @media (max-width: 720px) {
   .workbench-dialog { padding: 16px; }
   .workbench-dialog button, .starter-prompts button { min-height: 44px; }
-  .workbench-dialog input, .workbench-dialog textarea { font-size: 16px; }
+  .workbench-dialog input, .workbench-dialog textarea, .library-profile-fields select { font-size: 16px; }
   .usage-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #saveLibraryForm { grid-template-columns: minmax(0, 1fr); }
 }

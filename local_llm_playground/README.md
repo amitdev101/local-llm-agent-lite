@@ -165,7 +165,7 @@ Usage is stored locally in `data/token_usage.jsonl`, survives restarts, and rema
 | Custom profiles, saved prompts, reading and send preferences | This browser's local storage |
 | Logs | `local_llm_playground/logs/` |
 
-Models explicitly configured as supported receive `/think` or `/no_think`; these directives are hidden from saved user messages. Unconfigured models receive no Thinking directive, and the On/Off preference is retained for supported models.
+Configured Qwen models use `/think` or `/no_think`. Configured LFM3-1.7B models start with Thinking on and use their chat template to control it. Reasoning appears in a collapsed section, and copying an answer or exporting Markdown includes the answer text. See [Thinking support](docs/model-capabilities.md#thinking-states).
 
 ## 🧰 Troubleshooting
 

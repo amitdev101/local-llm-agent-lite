@@ -3,20 +3,26 @@ export function initAddons({ api, text, getState, manageAddons, notify }) {
   const search = $("webSearchForReply"), query = $("webSearchQuery");
   const markitdown = $("markitdownEnabled"), searxng = $("searxngEnabled"), url = $("searxngUrl");
   const feedback = $("addonFeedback");
+  const connectionFeedback = $("searxngConnectionFeedback");
   const localFeedback = $("searxngLocalFeedback"), logOutput = $("searxngLogOutput");
-  const localActions = ["startSearxng", "stopSearxng", "testLocalSearxng", "searxngLogs", "checkSearxngLocal",
-    "searxngMethodNative", "searxngMethodDocker"];
+  const localActions = ["startSearxng", "stopSearxng", "testLocalSearxng", "searxngLogs", "checkSearxngLocal"];
   const localStatuses = new Map();
+  const checkingMethods = new Set();
   const selections = new Map();
   let settings = null;
   let busy = false;
   let setupMethod = "docker";
   let localBusy = false;
+  let localProgress = "";
   let testedUrl = "";
 
   function showMessage(node, value) {
     node.textContent = value;
     node.hidden = !value;
+  }
+
+  function localControlsBusy() {
+    return localBusy || checkingMethods.has(setupMethod);
   }
 
   function update() {
@@ -34,14 +40,12 @@ export function initAddons({ api, text, getState, manageAddons, notify }) {
   }
 
   function render() {
-    markitdown.disabled = searxng.disabled = busy || !settings;
+    setSettingsControls();
     $("markitdownStatus").textContent = text(!settings ? "addonUnknown" : !settings.markitdown_enabled
       ? "addonOff" : settings.markitdown_available ? "addonReady" : "addonSetup");
     $("markitdownSetup").hidden = !settings || settings.markitdown_available;
     $("searxngStatus").textContent = text(!settings ? "addonUnknown" : !settings.searxng_enabled ? "addonOff"
       : !settings.searxng_url ? "addonSetup" : settings.searxng_url === testedUrl ? "addonReady" : "addonNotTested");
-    $("refreshAddons").disabled = busy;
-    $("saveSearxng").disabled = $("testSearxng").disabled = busy || !settings;
     if (settings) {
       markitdown.checked = settings.markitdown_enabled;
       searxng.checked = settings.searxng_enabled;
@@ -50,45 +54,78 @@ export function initAddons({ api, text, getState, manageAddons, notify }) {
     update();
   }
 
+  function setSettingsControls() {
+    markitdown.disabled = searxng.disabled = busy || !settings;
+    $("refreshAddons").disabled = busy;
+    for (const id of ["saveSearxng", "testSearxng"]) {
+      $(id).disabled = !settings;
+      $(id).setAttribute("aria-disabled", String(busy));
+    }
+  }
+
   function renderLocal() {
+    const focused = document.activeElement;
     const native = setupMethod === "native";
     const local = localStatuses.get(setupMethod);
     const state = local?.container;
     const running = state === "running", installed = running || state === "stopped";
     const selected = installed && settings?.searxng_enabled && settings.searxng_url === local.url;
-    $("searxngMethodNative").setAttribute("aria-pressed", String(native));
-    $("searxngMethodDocker").setAttribute("aria-pressed", String(!native));
+    const checking = checkingMethods.has(setupMethod);
+    const localDisabled = localControlsBusy();
+    const checkingLabel = native ? "searxngCheckingNative" : "searxngCheckingDocker";
+    $("searxngMethodNative").checked = native;
+    $("searxngMethodDocker").checked = !native;
+    $("searxngMethods").disabled = localBusy;
     $("searxngLocalHelp").textContent = text(native ? "searxngNativeHelp" : "searxngDockerHelp");
     $("searxngLocalStatus").textContent = text({
       not_installed: native ? "searxngNativeReady" : "searxngDockerReady",
       running: "searxngLocalRunning", stopped: "searxngLocalStopped",
       unknown: "searxngLocalUnavailable",
-    }[state] || (native ? "searxngCheckingNative" : "searxngCheckingDocker"));
+    }[state] || checkingLabel);
     showMessage($("searxngLocalMessage"), local?.message || (selected ? text("searxngUsingLocal") : ""));
     $("startSearxng").hidden = state !== "not_installed" && state !== "stopped";
     $("startSearxng").textContent = text(installed ? "searxngStart" : "searxngInstall");
     $("stopSearxng").hidden = $("testLocalSearxng").hidden = !running;
     $("useLocalSearxng").hidden = !running || selected;
-    $("useLocalSearxng").disabled = localBusy || busy || !settings;
+    $("useLocalSearxng").setAttribute("aria-disabled", String(localDisabled || busy || !settings));
     $("searxngLogs").hidden = $("searxngLocalFiles").hidden = !installed && !local?.has_logs;
     $("searxngLogs").textContent = text(logOutput.hidden ? "searxngLogs" : "searxngHideLogs");
     $("searxngLogs").setAttribute("aria-expanded", String(!logOutput.hidden));
     $("searxngLocalPath").textContent = local?.folder || "";
     $("installSearxngDocker").hidden = native || !local?.needs_docker;
     $("checkSearxngLocal").textContent = text(native ? "searxngCheckNative" : "searxngCheckDocker");
-    for (const id of localActions) $(id).disabled = localBusy;
+    for (const id of localActions) $(id).setAttribute("aria-disabled", String(localDisabled));
+    const progress = localProgress || (checking && state ? checkingLabel : "");
+    $("searxngLocalProgressLabel").textContent = progress ? text(progress) : "";
+    $("searxngLocalProgress").hidden = !progress;
+    if (focused?.hidden && (localActions.includes(focused.id) || focused.id === "useLocalSearxng")) {
+      const next = ["startSearxng", "useLocalSearxng", "testLocalSearxng", "checkSearxngLocal"].map($).find(button =>
+        !button.closest("[hidden]") && button.getAttribute("aria-disabled") !== "true");
+      next?.focus({ preventScroll: true });
+    }
   }
 
-  async function change(action, message = "") {
+  async function change(action, status = feedback) {
     if (busy) return;
     busy = true;
-    showMessage(feedback, message ? text(message) : "");
+    if (status === feedback) showMessage(feedback, "");
+    else status.textContent = "";
+    if (status === connectionFeedback) url.readOnly = true;
     // Keep the changed switch visible while saving and revert it if the save fails.
-    markitdown.disabled = searxng.disabled = $("refreshAddons").disabled = $("saveSearxng").disabled = $("testSearxng").disabled = true;
+    setSettingsControls();
     renderLocal();
     try { await action(); }
-    catch (error) { showMessage(feedback, error.message); notify(error.message); }
-    finally { busy = false; render(); }
+    catch (error) {
+      if (status === feedback) {
+        showMessage(feedback, error.message);
+        notify(error.message);
+      } else status.textContent = error.message;
+    }
+    finally {
+      if (status === connectionFeedback) url.readOnly = false;
+      busy = false;
+      render();
+    }
   }
 
   async function refresh(checkSetup = true) {
@@ -103,51 +140,54 @@ export function initAddons({ api, text, getState, manageAddons, notify }) {
     if (checkSetup) await checkLocal();
   }
 
-  function localEndpoint() {
-    return `/api/addons/searxng/local?method=${setupMethod}`;
+  function localEndpoint(method) {
+    return `/api/addons/searxng/local?method=${method}`;
   }
 
   async function checkLocal() {
-    if (localBusy) return;
-    localBusy = true;
+    const method = setupMethod;
+    if (localBusy || checkingMethods.has(method)) return;
+    checkingMethods.add(method);
     renderLocal();
     try {
-      const local = await api(localEndpoint());
-      localStatuses.set(setupMethod, local);
+      const local = await api(localEndpoint(method));
+      localStatuses.set(method, local);
       if (local.container === "stopped" && testedUrl === local.url) testedUrl = "";
     } catch (error) {
-      localStatuses.set(setupMethod, { container: "unknown", message: error.message });
+      localStatuses.set(method, { container: "unknown", message: error.message });
     } finally {
-      localBusy = false;
+      checkingMethods.delete(method);
       render();
     }
   }
 
   async function manageLocal(action, progress) {
-    if (localBusy) return;
+    if (localControlsBusy()) return;
+    const method = setupMethod;
     localBusy = true;
-    showMessage(localFeedback, progress ? text(progress) : "");
+    localProgress = progress;
+    localFeedback.textContent = "";
     renderLocal();
     let refreshStatus = false;
     try {
-      const local = localStatuses.get(setupMethod);
-      const result = await api(localEndpoint(), { method: "POST", body: JSON.stringify({ action }) });
+      const local = localStatuses.get(method);
+      const result = await api(localEndpoint(method), { method: "POST", body: JSON.stringify({ action }) });
       local.container = result.container;
       if (action === "logs") {
         showMessage(logOutput, result.logs || text("searxngNoLogs"));
-        logOutput.focus();
       } else if (action === "start" || action === "test") {
         if (result.search_count > 0) testedUrl = local.url;
         else if (testedUrl === local.url) testedUrl = "";
-        showMessage(localFeedback, result.search_error || text(result.search_count > 0 ? "searxngSearchWorks" : "searxngSearchEmpty"));
+        localFeedback.textContent = result.search_error || text(result.search_count > 0 ? "searxngSearchWorks" : "searxngSearchEmpty");
       } else if (testedUrl === local.url) {
         testedUrl = "";
       }
     } catch (error) {
-      showMessage(localFeedback, error.message);
+      localFeedback.textContent = error.message;
       refreshStatus = true;
     } finally {
       localBusy = false;
+      localProgress = "";
       render();
     }
     if (refreshStatus) await checkLocal();
@@ -156,7 +196,7 @@ export function initAddons({ api, text, getState, manageAddons, notify }) {
   function selectMethod(method) {
     if (setupMethod === method || localBusy) return;
     setupMethod = method;
-    showMessage(localFeedback, "");
+    localFeedback.textContent = "";
     showMessage(logOutput, "");
     checkLocal();
   }
@@ -172,41 +212,60 @@ export function initAddons({ api, text, getState, manageAddons, notify }) {
   });
   $("searxngForm").onsubmit = event => {
     event.preventDefault();
+    if (busy || !settings) return;
+    url.removeAttribute("aria-invalid");
     change(async () => {
       settings = await save({ searxng_url: url.value.trim() });
       url.value = settings.searxng_url;
       if (!settings.searxng_url) selections.clear();
-      showMessage(feedback, text("searxngSaved"));
-    });
+      connectionFeedback.textContent = text("searxngSaved");
+    }, connectionFeedback);
   };
   $("testSearxng").onclick = () => {
-    if (!url.value.trim()) { url.focus(); return; }
+    if (busy || !settings) return;
+    if (!url.value.trim()) {
+      url.setAttribute("aria-invalid", "true");
+      connectionFeedback.textContent = text("searxngUrlNeeded");
+      url.focus();
+      return;
+    }
     if (!url.reportValidity()) return;
     change(async () => {
+      connectionFeedback.textContent = text("searxngTesting");
       testedUrl = "";
       const result = await api("/api/addons/searxng/test", { method: "POST", body: JSON.stringify({ url: url.value.trim() }) });
       if (result.search_count > 0) testedUrl = result.url;
-      showMessage(feedback, text(!testedUrl ? "searxngSearchEmpty"
-        : testedUrl === settings.searxng_url ? "searxngConnected" : "searxngConnectedSave"));
-    }, "searxngTesting");
+      connectionFeedback.textContent = text(!testedUrl ? "searxngSearchEmpty"
+        : testedUrl === settings.searxng_url ? "searxngConnected" : "searxngConnectedSave");
+    }, connectionFeedback);
   };
-  $("searxngMethodNative").onclick = () => selectMethod("native");
-  $("searxngMethodDocker").onclick = () => selectMethod("docker");
+  url.oninput = () => {
+    url.removeAttribute("aria-invalid");
+    connectionFeedback.textContent = "";
+  };
+  $("searxngMethodNative").onchange = () => selectMethod("native");
+  $("searxngMethodDocker").onchange = () => selectMethod("docker");
   $("startSearxng").onclick = () => manageLocal("start", localStatuses.get(setupMethod).container === "not_installed"
     ? "searxngLocalInstalling" : "searxngLocalStarting");
   $("stopSearxng").onclick = () => manageLocal("stop", "searxngLocalStopping");
-  $("testLocalSearxng").onclick = () => manageLocal("test", "searxngTesting");
+  $("testLocalSearxng").onclick = () => manageLocal("test", "searxngLocalTesting");
   $("searxngLogs").onclick = () => {
-    if (logOutput.hidden) manageLocal("logs");
+    if (localControlsBusy()) return;
+    if (logOutput.hidden) manageLocal("logs", "searxngReadingLogs");
     else {
       showMessage(logOutput, "");
       renderLocal();
     }
   };
-  $("useLocalSearxng").onclick = () => change(async () => {
-    settings = await save({ searxng_url: localStatuses.get(setupMethod).url, searxng_enabled: true });
-    url.value = settings.searxng_url;
-  });
+  $("useLocalSearxng").onclick = () => {
+    if (localControlsBusy() || !settings) return;
+    change(async () => {
+      settings = await save({ searxng_url: localStatuses.get(setupMethod).url, searxng_enabled: true });
+      url.value = settings.searxng_url;
+      url.removeAttribute("aria-invalid");
+      connectionFeedback.textContent = "";
+    }, localFeedback);
+  };
   $("checkSearxngLocal").onclick = checkLocal;
   $("refreshAddons").onclick = () => refresh(false);
   $("manageAddons").onclick = manageAddons;

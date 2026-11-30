@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
   <title>Local LLM Playground</title>
   <link rel="icon" type="image/svg+xml" href="/assets/themes/assets/fallback.svg">
-  <link rel="stylesheet" href="/assets/styles.css?v=31">
+  <link rel="stylesheet" href="/assets/styles.css?v=34">
   <link rel="stylesheet" href="/assets/themes/chatgpt.css?v=2">
   <link rel="stylesheet" href="/assets/themes/claude.css">
   <link rel="stylesheet" href="/assets/themes/github-copilot.css">
@@ -217,7 +218,7 @@
         <h2 class="section-title" id="addonsTitle" tabindex="-1" data-text="addons">Add-ons</h2>
         <div class="addon-card">
           <div class="row-between">
-            <strong id="markitdownTitle">MarkItDown</strong>
+            <h3 id="markitdownTitle">MarkItDown</h3>
             <div class="addon-controls">
               <span id="markitdownStatus" class="addon-status" role="status"></span>
               <label class="switch"><input id="markitdownEnabled" type="checkbox" role="switch" aria-labelledby="markitdownTitle" aria-describedby="markitdownHelp" disabled><span></span></label>
@@ -232,7 +233,7 @@
         </div>
         <div class="addon-card">
           <div class="row-between">
-            <strong id="searxngTitle">SearXNG</strong>
+            <h3 id="searxngTitle">SearXNG</h3>
             <div class="addon-controls">
               <span id="searxngStatus" class="addon-status" role="status"></span>
               <label class="switch"><input id="searxngEnabled" type="checkbox" role="switch" aria-labelledby="searxngTitle" aria-describedby="searxngHelp" disabled><span></span></label>
@@ -241,13 +242,16 @@
           <p class="setting-help" id="searxngHelp" data-text="searxngHelp">Use SearXNG for optional web search in chat.</p>
           <section class="addon-option" aria-labelledby="searxngLocalTitle">
             <div class="row-between">
-              <strong id="searxngLocalTitle" data-text="searxngLocalTitle">Set up locally</strong>
+              <h4 id="searxngLocalTitle" data-text="searxngLocalTitle">Set up locally</h4>
               <span id="searxngLocalStatus" class="addon-status" role="status"></span>
             </div>
-            <div class="tool-tabs searxng-methods" role="group" aria-label="Installation method" data-label="searxngInstallMethod">
-              <button id="searxngMethodNative" type="button" aria-pressed="false" data-text="searxngWithoutDocker">Without Docker</button>
-              <button id="searxngMethodDocker" type="button" aria-pressed="true" data-text="searxngWithDocker">With Docker</button>
-            </div>
+            <fieldset class="searxng-methods" id="searxngMethods">
+              <legend data-text="searxngInstallMethod">Installation method</legend>
+              <div class="searxng-method-options">
+                <label for="searxngMethodNative"><input id="searxngMethodNative" name="searxngMethod" type="radio" value="native"><span data-text="searxngWithoutDocker">Without Docker</span></label>
+                <label for="searxngMethodDocker"><input id="searxngMethodDocker" name="searxngMethod" type="radio" value="docker" checked><span data-text="searxngWithDocker">With Docker</span></label>
+              </div>
+            </fieldset>
             <p id="searxngLocalHelp" class="setting-help"></p>
             <p id="searxngLocalMessage" class="setting-help" role="status" hidden></p>
             <div class="settings-actions">
@@ -258,7 +262,11 @@
               <button id="searxngLogs" class="text-button" type="button" data-text="searxngLogs" aria-controls="searxngLogOutput" aria-expanded="false" hidden>View logs</button>
               <button id="checkSearxngLocal" class="text-button" type="button"></button>
             </div>
-            <p id="searxngLocalFeedback" class="setting-help" role="status" hidden></p>
+            <div class="addon-progress" id="searxngLocalProgress" hidden>
+              <span id="searxngLocalProgressLabel" class="setting-help"></span>
+              <progress aria-labelledby="searxngLocalProgressLabel"></progress>
+            </div>
+            <p id="searxngLocalFeedback" class="setting-help addon-feedback" role="status"></p>
             <details id="searxngLocalFiles" hidden>
               <summary data-text="searxngLocalFiles">Local files</summary>
               <code id="searxngLocalPath"></code>
@@ -267,11 +275,12 @@
             <pre id="searxngLogOutput" class="library-preview" tabindex="0" hidden></pre>
           </section>
           <section class="addon-option" aria-labelledby="searxngExternalTitle">
-            <strong id="searxngExternalTitle" data-text="searxngExternalTitle">Connect to an existing instance</strong>
-            <p class="setting-help" data-text="searxngExternalHelp">Use the URL of an instance with JSON search enabled.</p>
-            <form id="searxngForm" class="tool-field">
+            <h4 id="searxngExternalTitle" data-text="searxngExternalTitle">Connect to an existing instance</h4>
+            <p class="setting-help" id="searxngExternalHelp" data-text="searxngExternalHelp">Use the URL of an instance with JSON search enabled.</p>
+            <form id="searxngForm" class="tool-field" aria-labelledby="searxngExternalTitle">
               <label for="searxngUrl" data-text="searxngUrl">Instance URL</label>
-              <input id="searxngUrl" type="url" maxlength="2048" placeholder="http://127.0.0.1:8888" spellcheck="false">
+              <input id="searxngUrl" name="url" type="url" maxlength="2048" placeholder="http://127.0.0.1:8888" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="searxngExternalHelp searxngConnectionFeedback">
+              <p id="searxngConnectionFeedback" class="setting-help addon-feedback" role="status"></p>
               <div class="settings-actions">
                 <button id="saveSearxng" class="secondary-button" type="submit" data-text="saveSearxng">Save URL</button>
                 <button id="testSearxng" class="secondary-button" type="button" data-text="testSearxng">Test connection</button>
@@ -328,6 +337,6 @@
     <div class="overlay" id="overlay"></div>
     <div class="toast" id="toast" role="status"></div>
   </div>
-  <script type="module" src="/assets/app.js?v=41"></script>
+  <script type="module" src="/assets/app.js?v=43"></script>
 </body>
 </html>

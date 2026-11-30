@@ -1,7 +1,7 @@
 // Shared chat tools. Theme files continue to own appearance, not behavior.
 import { initModelDownloads } from "./downloads.js?v=2";
-import { initConversationTools } from "./conversation-tools.js?v=5";
-import { initAddons } from "./addons.js?v=3";
+import { initConversationTools } from "./conversation-tools.js?v=6";
+import { initAddons } from "./addons.js?v=4";
 export function initEnhancements(hooks) {
   const { text, api, refreshThemeContent } = hooks;
   const $ = id => document.getElementById(id);
@@ -409,7 +409,13 @@ export function initEnhancements(hooks) {
         <p class="setting-help" data-text="editProfileHelp"></p>
         <label for="libraryEditSystem" data-text="systemPrompt"></label>
         <textarea id="libraryEditSystem" rows="4" data-placeholder="systemPlaceholder"></textarea>
-        <label class="library-thinking-field"><input id="libraryEditThinking" type="checkbox"><span data-text="thinkingMode"></span></label>
+        <label class="library-thinking-field"><input id="libraryEditThinking" type="checkbox"><span data-text="qwenThinking"></span></label>
+        <label for="libraryEditLfmThinking" data-text="lfmThinking"></label>
+        <select id="libraryEditLfmThinking">
+          <option value="" data-text="thinkingModelDefault"></option>
+          <option value="on" data-text="thinkingOn"></option>
+          <option value="off" data-text="thinkingOff"></option>
+        </select>
         <div id="librarySamplingFields" class="grid-two"></div>
       </fieldset>
       <p id="libraryEditStatus" class="setting-help" role="status"></p>
@@ -456,6 +462,7 @@ export function initEnhancements(hooks) {
     if (isProfile) {
       $("libraryEditSystem").value = item.settings.system_prompt ?? "";
       $("libraryEditThinking").checked = Boolean(item.settings.thinking);
+      $("libraryEditLfmThinking").value = item.settings.lfm_thinking == null ? "" : item.settings.lfm_thinking ? "on" : "off";
       for (const [key, input] of profileInputs) input.value = item.settings[key] ?? input.defaultValue;
     } else {
       $("libraryEditContent").value = item.content;
@@ -489,6 +496,8 @@ export function initEnhancements(hooks) {
     const updated = copy ? { id: crypto.randomUUID(), name } : { ...item, name };
     if (kind === "profiles") {
       updated.settings = { ...item.settings, system_prompt: $("libraryEditSystem").value, thinking: $("libraryEditThinking").checked };
+      const lfmThinking = $("libraryEditLfmThinking").value;
+      updated.settings.lfm_thinking = lfmThinking ? lfmThinking === "on" : null;
       for (const [key, input] of profileInputs) updated.settings[key] = input.valueAsNumber;
     } else {
       updated.content = content;
@@ -634,9 +643,11 @@ export function initEnhancements(hooks) {
       } else if (libraryTab === "prompts") details.append(element("pre", item.content, "library-preview"));
       else {
         const preview = element("dl", "", "profile-preview");
-        for (const [key, label] of [["system_prompt", "systemPrompt"], ["thinking", "thinkingMode"], ...samplingFields.map(([, key, label]) => [key, label])]) {
+        for (const [key, label] of [["system_prompt", "systemPrompt"], ["thinking", "qwenThinking"], ...samplingFields.map(([, key, label]) => [key, label])]) {
           preview.append(element("dt", text(label)), element("dd", key === "thinking" ? text(item.settings[key] ? "thinkingOn" : "thinkingOff") : String(item.settings[key] ?? "")));
         }
+        const lfmMode = item.settings.lfm_thinking == null ? "thinkingModelDefault" : item.settings.lfm_thinking ? "thinkingOn" : "thinkingOff";
+        preview.append(element("dt", text("lfmThinking")), element("dd", text(lfmMode)));
         details.append(preview);
       }
       row.append(details);

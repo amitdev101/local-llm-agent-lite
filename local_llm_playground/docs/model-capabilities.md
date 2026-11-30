@@ -19,26 +19,28 @@ Thinking stays visible in every theme and appearance mode:
 | Configured support | Composer state | Behavior |
 | --- | --- | --- |
 | `supported` | On or Off | Both Thinking controls are enabled and synchronized. The request uses `/think` or `/no_think`. |
+| `lfm3` | On by default | LFM3 uses `enable_thinking` in its GGUF chat template. Playground displays any reasoning trace separately from the answer. |
 | `unsupported` | Unavailable | The controls are disabled. The app adds no Thinking directive. |
 | `unknown` | Unknown | The controls are disabled while support is unverified. The app adds no Thinking directive. |
 | No model selected | Unavailable | The help text asks the user to select a model. |
 
-The saved On/Off preference is retained when selecting an unsupported or unverified model and restored when selecting a supported model. A model may still produce reasoning according to its own defaults when the app's Thinking control is unavailable. The support setting describes compatibility with the playground's soft switch.
+Playground saves Qwen and LFM3 Thinking preferences separately. Older Qwen settings do not override LFM3's default. LFM3's off setting is a request to the model, and Liquid AI notes that it may still reason on some tasks. [LFM3-1.7B model card](https://huggingface.co/LiquidAI/LFM3-1.7B)
 
 ## Configuration
 
-Edit [`../model_capabilities.json`](../model_capabilities.json). It is a flat map from exact GGUF filenames to one of the three support values. Filename matching ignores case; entries also apply to a custom path with that same filename. There are no family-name guesses or wildcard rules.
+Edit [`../model_capabilities.json`](../model_capabilities.json). It maps exact GGUF filenames to the values above. Filename matching ignores case, and entries also apply to a custom path with that same filename.
 
 ```json
 {
   "Qwen3-1.7B-Q8_0.gguf": "supported",
   "Qwen3-4B-Q4_K_M.gguf": "supported",
+  "LFM3-1.7B-Q4_K_M.gguf": "lfm3",
   "my-plain-model.gguf": "unsupported",
   "my-unverified-model.gguf": "unknown"
 }
 ```
 
-Mark a model `supported` after verifying that its chat template and model support the `/think` and `/no_think` soft switch. Other reasoning-control protocols need their own implementation before using this setting. The bundled entries configure the original Qwen3 1.7B and 4B files using their documented soft switch: [Qwen3 1.7B model card](https://huggingface.co/Qwen/Qwen3-1.7B), [Qwen3 4B model card](https://huggingface.co/Qwen/Qwen3-4B).
+Use `supported` for a model that accepts `/think` and `/no_think`. Use `lfm3` for LFM3 GGUF files with Liquid AI's `enable_thinking` chat template. [Qwen3 1.7B model card](https://huggingface.co/Qwen/Qwen3-1.7B) · [LFM3 chat template](https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/chat_template.jinja)
 
 Refresh the browser after editing the file. Missing entries, invalid values, or an unreadable/malformed file produce `unknown`. The server checks the loaded model's configuration again for generation and records the effective state in response metrics. Saved preferences retain the user's requested mode.
 
