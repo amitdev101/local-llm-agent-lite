@@ -1,4 +1,5 @@
 [
   {"name": "Qwen3 1.7B", "repo_id": "Qwen/Qwen3-1.7B-GGUF", "description": "Official Qwen GGUF repository. The Q8_0 file matches a bundled Thinking profile."},
-  {"name": "Qwen3 4B", "repo_id": "Qwen/Qwen3-4B-GGUF", "description": "Official Qwen GGUF repository with several quantization choices. Q4_K_M matches a bundled Thinking profile."}
+  {"name": "Qwen3 4B", "repo_id": "Qwen/Qwen3-4B-GGUF", "description": "Official Qwen GGUF repository with several quantization choices. Q4_K_M matches a bundled Thinking profile."},
+  {"name": "LFM3 1.7B", "repo_id": "LiquidAI/LFM3-1.7B-GGUF", "description": "Official Liquid AI GGUF repository. Start with Q4_K_M for Thinking support. NVFP4 requires llama.cpp b12088 or newer."}
 ]
