@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Local LLM Playground</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/themes/assets/fallback.svg">
+  <link rel="stylesheet" href="/assets/styles.css?v=34">
+  <link rel="stylesheet" href="/assets/themes/chatgpt.css?v=2">
+  <link rel="stylesheet" href="/assets/themes/claude.css">
+  <link rel="stylesheet" href="/assets/themes/github-copilot.css">
+</head>
+<body data-chat-state="empty">
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top"><div class="brand"><img class="brand-mark" data-brand-logo src="/assets/themes/assets/fallback.svg" alt=""><strong data-brand-name>Local LLM Playground</strong></div><button class="icon-button" id="sidebarClose" aria-label="Close sidebar" data-title="closeSidebar"><span data-icon="panel"></span></button></div>
+      <button class="new-chat" id="newChat"><span data-icon="newChat"></span><span data-text="newChat">New chat</span></button>
+      <input class="chat-search" id="chatSearch" type="search" maxlength="120" placeholder="Search chats and messages…" aria-label="Search chats and messages" data-label="searchChats" data-placeholder="searchChats">
+      <p id="chatSearchStatus" class="chat-search-status" role="status" hidden></p>
+      <select class="chat-folder" id="chatFolder" aria-label="Chat folder" data-label="chatFolder">
+        <option value="active" data-text="recentChats">Recent chats</option>
+        <option value="archived" data-text="archivedChats">Archived chats</option>
+        <option value="trashed" data-text="trash">Trash</option>
+      </select>
+      <nav id="chatList" class="chat-list"></nav>
+      <button id="downloadsSidebar" class="secondary-button sidebar-tool"><span data-text="downloads">Model downloads</span><small id="downloadIndicator" class="download-indicator" role="status"></small></button>
+      <button id="usageSidebar" class="secondary-button sidebar-tool" data-text="tokenUsage">Token usage</button>
+      <button id="bookmarksSidebar" class="secondary-button sidebar-tool" data-text="bookmarks">Bookmarked responses</button>
+      <div class="sidebar-footer"><span class="status-dot" id="statusDot"></span><div><strong data-text="localRuntime">Local runtime</strong><span id="statusText" role="status">Not loaded</span></div><span class="local-badge" data-text="localBadge">GGUF</span></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-button" id="menuButton" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="sidebar" data-title="toggleSidebar"><span data-icon="panel"></span></button>
+        <div class="page-title"><span data-brand-name>Local LLM Playground</span><span class="page-subtitle" data-text="chatLabel">Chat</span></div>
+        <div id="headerModelSlot" class="header-model-slot"></div>
+        <div class="model-summary">
+          <strong id="activeModel">No model loaded</strong>
+          <span id="modelMeta">Select a model to begin</span>
+        </div>
+        <button class="secondary-button settings-button" id="settingsButton"><span data-icon="settings"></span><span data-text="settings">Settings</span></button>
+      </header>
+
+      <div id="runningResponse" class="running-response" role="status" hidden><span id="runningResponseLabel"></span><button id="returnToResponse" class="text-button" data-text="returnResponse">View response</button></div>
+      <div id="chatUndo" class="running-response" hidden><span id="chatUndoLabel" role="status"></span><button id="undoChatMove" class="text-button" data-text="undo">Undo</button><button id="dismissChatUndo" class="text-button" data-text="dismiss">Dismiss</button></div>
+      <div id="chatTools" class="chat-tools" hidden>
+        <span id="chatVisibilityNotice" class="setting-help" role="status" hidden></span>
+        <button id="restoreCurrentChat" class="secondary-button" data-text="restoreChat" hidden>Restore chat</button>
+        <button id="chatBranches" class="secondary-button" data-text="chatBranches">Branches</button>
+        <button id="pinCurrentChat" class="secondary-button" data-text="pinChat">Pin chat</button>
+        <button id="exportChat" class="secondary-button" data-text="exportChat">Export Markdown</button>
+      </div>
+
+      <div class="chat-stage">
+      <section class="messages" id="messages">
+        <div class="welcome" id="welcome">
+          <img class="welcome-mark" data-brand-logo src="/assets/themes/assets/fallback.svg" alt="">
+          <h1 data-text="welcomeTitle">What are you working on?</h1>
+          <p data-text="welcomeSubtitle">Chat directly with your local model.</p>
+          <div id="starterPrompts" class="starter-prompts" aria-label="Starter prompts"></div>
+          <button id="getFirstModel" class="primary-button" data-text="getFirstModel" hidden>Get your first model</button>
+        </div>
+      </section>
+
+      <section class="composer-wrap">
+        <section id="promptQueue" class="prompt-queue" aria-labelledby="promptQueueTitle" hidden>
+          <div class="prompt-queue-header">
+            <strong id="promptQueueTitle" role="status">Queued prompts</strong>
+            <button id="resumePromptQueue" class="secondary-button" data-text="resumePromptQueue" hidden>Resume queue</button>
+          </div>
+          <p id="promptQueueStatus" class="setting-help" role="status" hidden></p>
+          <ol id="promptQueueItems"></ol>
+        </section>
+        <div class="composer-box">
+          <div class="composer">
+            <textarea id="prompt" rows="1" placeholder="Message your local model…" aria-label="Message" data-label="messageLabel"></textarea>
+            <button id="expandComposer" class="icon-button expand-composer" data-title="expandComposer" aria-label="Expand composer"><span data-icon="expand"></span></button>
+          </div>
+          <div id="draftAttachmentPanel">
+            <button id="clearWebSearch" class="search-chip" type="button" hidden><span data-text="webSearchArmed">Web search for next reply</span><span aria-hidden="true">×</span><span class="sr-only" data-text="clearWebSearch">Remove</span></button>
+            <div id="draftAttachments" class="draft-attachments" aria-label="Draft files" data-label="draftAttachments" hidden></div>
+            <div id="pdfLinkHint" class="pdf-link-hint" hidden>
+              <p id="pdfLinkHelp" class="setting-help"></p>
+              <button id="attachPdfLink" class="secondary-button" data-text="attachPdfLink">Attach PDF</button>
+            </div>
+            <p id="draftAttachmentStatus" class="draft-attachment-status attachment-estimate" role="status" hidden></p>
+          </div>
+          <input id="attachTextFile" type="file" multiple hidden>
+          <div class="composer-toolbar" id="composerToolbar">
+            <div class="composer-tools">
+              <button id="attachTextButton" class="composer-action" data-title="attachText"><span data-icon="attachment" aria-hidden="true"></span></button>
+              <button id="optionsButton" class="composer-action" popovertarget="optionsPopover" aria-expanded="false"><span data-icon="options"></span><span data-text="options">Options</span><span id="systemSummary" class="options-state" hidden>· Custom</span></button>
+              <button id="libraryButton" class="composer-action" data-title="library"><span data-icon="library"></span><span data-text="library">Library</span></button>
+              <label class="thinking-control" id="thinkingControl">
+                <input id="quickThinking" type="checkbox" role="switch" aria-label="Thinking mode" data-label="thinkingMode" aria-describedby="thinkingHelp" disabled>
+                <span data-icon="thinking" aria-hidden="true"></span>
+                <span class="thinking-label" data-text="thinkingShort">Thinking</span>
+                <span class="thinking-state" id="thinkingState" aria-hidden="true">Unavailable</span>
+              </label>
+              <span class="sr-only" id="thinkingHelp">Select a model to check Thinking support.</span>
+              <button id="workspaceToolsButton" class="composer-action workspace-tools-button" popovertarget="toolsPopover" aria-expanded="false" aria-haspopup="dialog"><span id="toolsButtonLabel" data-text="workspaceTools">Tools</span><span data-icon="chevronDown" aria-hidden="true"></span></button>
+            </div>
+            <div class="composer-model-actions" id="composerModelSlot">
+              <div id="modelPicker" class="model-picker">
+                <button id="modelPickerButton" class="composer-action model-picker-button" popovertarget="modelPopover" aria-expanded="false" aria-label="Select model" data-label="model"><span id="modelReady" class="model-ready-dot" aria-hidden="true" hidden></span><span id="modelPickerLabel">Select model</span><span data-icon="chevronDown"></span></button>
+                <button class="quick-load" id="quickLoadModel">Load</button>
+                <button class="quick-load model-release" id="quickUnloadModel" hidden>Cancel load</button>
+              </div>
+              <button class="secondary-button queue-prompt-button" id="queuePrompt" data-text="queuePrompt" hidden>Queue prompt</button>
+              <button class="stop-button hidden" id="stopButton" aria-label="Stop response" data-title="stopShortcut" aria-keyshortcuts="Control+Shift+X Meta+Shift+X"><span data-icon="stop"></span></button>
+              <button class="send-button" id="sendButton" aria-label="Send" data-title="send"><span data-icon="send"></span></button>
+            </div>
+          </div>
+        </div>
+        <div class="composer-meta">
+          <span id="composerStatus" class="composer-status">Load a model to start</span>
+          <button id="contextButton" class="context-summary" popovertarget="contextPopover" aria-expanded="false"><span id="contextSummary">Context 0%</span><span data-icon="chevronDown"></span></button>
+        </div>
+        <p id="draftWarning" class="draft-warning" role="status" data-text="draftUnavailable" hidden>Couldn't save your draft or response preferences in this browser. Keep this tab open or copy your text before refreshing.</p>
+        <div class="composer-popover" id="optionsPopover" popover="auto" role="dialog" aria-labelledby="optionsTitle">
+          <h2 id="optionsTitle" data-text="responseOptions">Response options</h2>
+          <div class="mobile-composer-options settings-actions">
+            <button id="optionsAttachText" class="secondary-button" data-text="attachText">Attach files</button>
+            <button id="optionsLibrary" class="secondary-button" data-text="library">Library</button>
+          </div>
+          <div id="composerSettingsSlot"></div>
+        </div>
+        <div class="composer-popover" id="toolsPopover" popover="auto" role="dialog" aria-labelledby="toolsTitle">
+          <h2 id="toolsTitle" data-text="workspaceTools">Tools</h2>
+          <label class="library-thinking-field"><input id="webSearchForReply" type="checkbox" aria-describedby="webSearchHelp" disabled><span data-text="webSearch">Web search</span></label>
+          <p id="webSearchHelp" class="setting-help"></p>
+          <div class="tool-field" id="webSearchQueryField" hidden>
+            <label for="webSearchQuery" data-text="webSearchQuery">Search query (optional)</label>
+            <input id="webSearchQuery" type="text" maxlength="500" autocomplete="off" aria-describedby="webSearchHelp">
+          </div>
+          <div class="setting-section">
+            <button id="configureWorkspace" class="secondary-button" type="button"><span data-text="workspaceTitle">Workspace</span><span id="workspaceState" class="options-state" hidden> · On</span></button>
+          </div>
+          <button id="manageAddons" class="text-button" type="button" data-text="manageAddons">Manage add-ons</button>
+        </div>
+        <div class="composer-popover" id="modelPopover" popover="auto" role="dialog" aria-labelledby="modelPopoverTitle">
+          <h2 id="modelPopoverTitle" data-text="modelSelection">Select a model</h2>
+          <label for="quickModelSelect" class="sr-only" data-text="model">Model</label>
+          <select id="quickModelSelect" aria-describedby="selectedModelState modelThinkingSupport"><option value="">Loading models…</option></select>
+          <button id="chooseDetectedModel" class="text-button" data-text="chooseDetectedModel" hidden>Choose a detected model</button>
+          <p id="selectedModelState" class="selected-model-state" role="status">Not loaded</p>
+          <p id="selectedModelPath" class="model-path"></p>
+          <p id="loadedModelInfo" class="model-path"></p>
+          <p id="modelThinkingSupport" class="setting-help"></p>
+          <p id="modelMenuReloadNotice" class="setting-help" role="status" hidden></p>
+          <button id="menuLoadModel" class="primary-button full" data-text="loadSelectedModel">Load selected model</button>
+          <button id="menuUnloadModel" class="secondary-button full model-release" hidden>Unload model</button>
+          <p id="modelMenuError" class="model-load-error" role="alert" hidden></p>
+          <p id="modelMenuRecoveryHelp" class="setting-help" hidden></p>
+          <button id="modelMenuRecovery" class="secondary-button full" hidden></button>
+          <button id="modelSettingsButton" class="text-button" data-text="modelSettings">Model loading settings</button>
+        </div>
+        <div class="composer-popover" id="contextPopover" popover="auto" role="dialog" aria-labelledby="contextTitle">
+          <h2 id="contextTitle" data-text="contextUsage">Context usage</h2>
+          <p id="contextLabel">Context 0%</p>
+          <div class="context-track"><span id="contextBar"></span></div>
+          <p class="setting-help" id="contextWarning" data-text="contextWarning" hidden>Older turns may be trimmed as the context fills up.</p>
+          <button id="previewContext" class="secondary-button full" data-text="previewContext">Preview draft context</button>
+          <p id="contextPreviewStatus" class="setting-help" role="status" hidden></p>
+          <div id="contextPreviewMessages" hidden></div>
+          <button id="chatUsageButton" class="secondary-button full" data-text="chatTokenUsage">Token usage for this chat</button>
+        </div>
+        <p class="composer-footnote" data-text="footnote">Local models can make mistakes. Check important information.</p>
+      </section>
+      </div>
+    </main>
+
+    <aside class="settings-panel" id="settingsPanel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" aria-hidden="true" hidden>
+      <div class="settings-header"><div><h2 id="settingsTitle" data-text="settingsTitle">Settings</h2><p data-text="settingsHelp">Changes apply to the next response.</p></div><button class="icon-button" id="closeSettings" aria-label="Close settings" data-title="closeSettings"><span data-icon="close"></span></button></div>
+
+      <section class="setting-section appearance-section">
+        <div class="section-title" data-text="appearance">Appearance</div>
+        <div class="grid-two">
+          <label><span data-text="theme">Theme</span><select id="themeSelect"><option value="chatgpt">ChatGPT</option></select></label>
+          <label><span data-text="colorMode">Color mode</span><select id="colorModeSelect"><option value="light" data-text="light">Light</option><option value="dark" data-text="dark" selected>Dark</option><option value="system" data-text="systemAppearance">Follow system</option></select></label>
+        </div>
+        <p class="setting-help" data-text="appearanceHelp">Appearance stays in this browser. Your model and chats stay the same.</p>
+        <p class="theme-error" id="themeError" role="status" hidden></p>
+      </section>
+
+      <section class="setting-section">
+        <div class="section-title"><span data-text="modelLoading">Model loading</span><span class="reload-badge" data-text="requiresReload">Requires reload</span></div>
+        <label for="modelSelect" data-text="detectedModel">Detected model</label>
+        <select id="modelSelect"></select>
+        <div class="settings-actions model-library-actions"><button id="getModelsButton" class="secondary-button" data-text="getModels">Get models</button><button id="refreshModelsButton" class="secondary-button" data-text="refreshModels">Refresh installed models</button><button id="modelGuidanceButton" class="secondary-button" data-text="modelGuidance">Model guidance</button></div>
+        <label for="customModel" data-text="customModel">Custom GGUF path</label>
+        <input id="customModel" placeholder="D:\path\to\model.gguf" data-placeholder="customModelPlaceholder">
+        <div class="grid-three">
+          <label><span data-text="context">Context</span><input id="contextSize" type="number" min="256" max="131072" value="4096" required></label>
+          <label><span data-text="gpuLayers">GPU layers</span><input id="gpuLayers" type="number" min="-1" max="1000" value="0" required></label>
+          <label><span data-text="threads">Threads</span><input id="threads" type="number" min="1" max="256" value="4" required></label>
+        </div>
+        <button class="primary-button full" id="loadModel">Load model</button>
+        <button class="secondary-button full model-release" id="unloadModel" hidden>Unload model</button>
+        <p id="modelReleaseHelp" class="setting-help" role="status" hidden></p>
+        <p id="modelReloadNotice" class="setting-help" role="status" hidden></p>
+        <p id="modelLoadError" class="model-load-error" role="alert" hidden></p>
+        <p id="modelLoadRecoveryHelp" class="setting-help" hidden></p>
+        <button id="modelLoadRecovery" class="secondary-button full" hidden></button>
+        <div class="setting-section">
+          <label for="idleUnloadMinutes" data-text="idleUnload">Unload after idle (minutes)</label>
+          <p class="setting-help" id="idleUnloadHelp" data-text="idleUnloadHelp"></p>
+          <div class="settings-actions">
+            <input id="idleUnloadMinutes" type="number" min="0" max="1440" value="0" required disabled aria-describedby="idleUnloadHelp">
+            <button id="saveIdleUnload" class="secondary-button" data-text="saveIdleUnload" disabled>Save idle timeout</button>
+          </div>
+          <p id="idleUnloadStatus" class="setting-help" role="status"></p>
+        </div>
+      </section>
+
+      <section class="setting-section" id="addonSettings" aria-labelledby="addonsTitle">
+        <h2 class="section-title" id="addonsTitle" tabindex="-1" data-text="addons">Add-ons</h2>
+        <div class="addon-card">
+          <div class="row-between">
+            <h3 id="markitdownTitle">MarkItDown</h3>
+            <div class="addon-controls">
+              <span id="markitdownStatus" class="addon-status" role="status"></span>
+              <label class="switch"><input id="markitdownEnabled" type="checkbox" role="switch" aria-labelledby="markitdownTitle" aria-describedby="markitdownHelp" disabled><span></span></label>
+            </div>
+          </div>
+          <p class="setting-help" id="markitdownHelp" data-text="markitdownHelp">Convert Word, Excel, and PowerPoint attachments to Markdown on this device.</p>
+          <div id="markitdownSetup" hidden>
+            <p class="setting-help" data-text="markitdownSetup">Run this in the Playground’s virtual environment. You can still attach PDFs and text files.</p>
+            <code>pip install 'markitdown[all]'</code>
+            <button id="refreshAddons" class="text-button" type="button" data-text="refreshAddons">Check installation</button>
+          </div>
+        </div>
+        <div class="addon-card">
+          <div class="row-between">
+            <h3 id="searxngTitle">SearXNG</h3>
+            <div class="addon-controls">
+              <span id="searxngStatus" class="addon-status" role="status"></span>
+              <label class="switch"><input id="searxngEnabled" type="checkbox" role="switch" aria-labelledby="searxngTitle" aria-describedby="searxngHelp" disabled><span></span></label>
+            </div>
+          </div>
+          <p class="setting-help" id="searxngHelp" data-text="searxngHelp">Use SearXNG for optional web search in chat.</p>
+          <section class="addon-option" aria-labelledby="searxngLocalTitle">
+            <div class="row-between">
+              <h4 id="searxngLocalTitle" data-text="searxngLocalTitle">Set up locally</h4>
+              <span id="searxngLocalStatus" class="addon-status" role="status"></span>
+            </div>
+            <fieldset class="searxng-methods" id="searxngMethods">
+              <legend data-text="searxngInstallMethod">Installation method</legend>
+              <div class="searxng-method-options">
+                <label for="searxngMethodNative"><input id="searxngMethodNative" name="searxngMethod" type="radio" value="native"><span data-text="searxngWithoutDocker">Without Docker</span></label>
+                <label for="searxngMethodDocker"><input id="searxngMethodDocker" name="searxngMethod" type="radio" value="docker" checked><span data-text="searxngWithDocker">With Docker</span></label>
+              </div>
+            </fieldset>
+            <p id="searxngLocalHelp" class="setting-help"></p>
+            <p id="searxngLocalMessage" class="setting-help" role="status" hidden></p>
+            <div class="settings-actions">
+              <button id="startSearxng" class="secondary-button" type="button" hidden></button>
+              <button id="stopSearxng" class="secondary-button" type="button" data-text="searxngStop" hidden>Stop</button>
+              <button id="useLocalSearxng" class="secondary-button" type="button" data-text="searxngUseLocal" hidden>Use for chat</button>
+              <button id="testLocalSearxng" class="secondary-button" type="button" data-text="searxngTestSearch" hidden>Test search</button>
+              <button id="searxngLogs" class="text-button" type="button" data-text="searxngLogs" aria-controls="searxngLogOutput" aria-expanded="false" hidden>View logs</button>
+              <button id="checkSearxngLocal" class="text-button" type="button"></button>
+            </div>
+            <div class="addon-progress" id="searxngLocalProgress" hidden>
+              <span id="searxngLocalProgressLabel" class="setting-help"></span>
+              <progress aria-labelledby="searxngLocalProgressLabel"></progress>
+            </div>
+            <p id="searxngLocalFeedback" class="setting-help addon-feedback" role="status"></p>
+            <details id="searxngLocalFiles" hidden>
+              <summary data-text="searxngLocalFiles">Local files</summary>
+              <code id="searxngLocalPath"></code>
+            </details>
+            <a id="installSearxngDocker" href="https://docs.docker.com/desktop/" target="_blank" rel="noopener noreferrer" data-text="searxngDockerGuide" hidden>Docker setup guide</a>
+            <pre id="searxngLogOutput" class="library-preview" tabindex="0" hidden></pre>
+          </section>
+          <section class="addon-option" aria-labelledby="searxngExternalTitle">
+            <h4 id="searxngExternalTitle" data-text="searxngExternalTitle">Connect to an existing instance</h4>
+            <p class="setting-help" id="searxngExternalHelp" data-text="searxngExternalHelp">Use the URL of an instance with JSON search enabled.</p>
+            <form id="searxngForm" class="tool-field" aria-labelledby="searxngExternalTitle">
+              <label for="searxngUrl" data-text="searxngUrl">Instance URL</label>
+              <input id="searxngUrl" name="url" type="url" maxlength="2048" placeholder="http://127.0.0.1:8888" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="searxngExternalHelp searxngConnectionFeedback">
+              <p id="searxngConnectionFeedback" class="setting-help addon-feedback" role="status"></p>
+              <div class="settings-actions">
+                <button id="saveSearxng" class="secondary-button" type="submit" data-text="saveSearxng">Save URL</button>
+                <button id="testSearxng" class="secondary-button" type="button" data-text="testSearxng">Test connection</button>
+              </div>
+            </form>
+          </section>
+          <p id="addonFeedback" class="setting-help" role="status" hidden></p>
+        </div>
+      </section>
+
+      <section class="setting-section" id="conversationOptions">
+        <div class="section-title"><span data-text="conversation">Conversation</span><span id="responseScope" class="instant-badge" data-text="responseScopeCurrent">This chat</span></div>
+        <div class="row-between"><label for="systemPrompt" data-text="systemPrompt">System prompt</label><select id="systemPreset" aria-label="System prompt preset" data-label="systemPreset"><option value="" data-text="noPrompt">No prompt</option><option value="You are a helpful assistant." data-text="helpfulAssistant">Helpful assistant</option><option value="You are a concise, expert programming assistant." data-text="codingAssistant">Coding assistant</option><option value="custom" data-text="custom">Custom</option></select></div>
+        <textarea id="systemPrompt" rows="5" placeholder="Optional—empty means no system prompt" data-placeholder="systemPlaceholder"></textarea>
+      </section>
+
+      <section class="setting-section" id="generationOptions">
+        <div class="section-title"><span data-text="responseGeneration">Response generation</span><span class="instant-badge" data-text="nextResponse">Next response</span></div>
+        <div class="row-between"><div><strong data-text="thinkingMode">Thinking mode</strong><small id="thinkingSupportHelp">Select a model to check Thinking support.</small></div><label class="switch"><input id="thinking" type="checkbox" aria-label="Thinking mode" data-title="thinkingMode" aria-describedby="thinkingSupportHelp" disabled><span></span></label></div>
+        <label class="range-label" for="temperatureNumber"><span data-text="temperatureTitle">Temperature</span><input id="temperatureNumber" type="number" min="0" max="2" step="any" value="0" required></label>
+        <input id="temperature" type="range" aria-label="Temperature" data-title="temperatureTitle" min="0" max="2" step="0.05" value="0">
+        <p class="setting-help" data-text="temperatureHelp">Lower values usually give more focused responses; higher values add variation. This does not guarantee accuracy.</p>
+      </section>
+
+      <details class="setting-section" id="advancedOptions">
+        <summary data-text="advancedGeneration">Advanced generation</summary>
+        <div class="grid-two advanced-grid">
+          <label>Top-p<input id="topP" type="number" min="0" max="1" step="any" value="0.95" required></label>
+          <label>Top-k<input id="topK" type="number" min="0" max="1000" value="40" required></label>
+          <label>Min-p<input id="minP" type="number" min="0" max="1" step="any" value="0.05" required></label>
+          <label><span data-text="repeatPenalty">Repeat penalty</span><input id="repeatPenalty" type="number" min="0" max="2" step="any" value="1" required></label>
+          <label><span data-text="seed">Seed</span><input id="seed" type="number" value="-1" required></label>
+        </div>
+        <p class="setting-help" data-text="samplingHelp">Top-p and min-p filter unlikely choices; top-k limits how many choices remain. Repeat penalty discourages repetition. Seed -1 allows a fresh random seed.</p>
+        <button id="resetSampling" class="text-button" data-text="resetSampling">Reset sampling to saved defaults</button>
+      </details>
+      <section class="setting-section" id="responsePreferences">
+        <div class="settings-actions"><button class="secondary-button" id="resetSettings" data-text="useSavedDefaults">Use saved defaults</button><button class="secondary-button" id="saveResponseDefaults" data-text="saveDefaults">Save as defaults</button></div>
+        <p id="responseSettingsStatus" class="setting-help" role="status" data-text="responseScopeHelp">Changes apply to the next response in this chat.</p>
+        <p id="responseSettingsError" class="model-load-error" role="alert" hidden></p>
+      </section>
+      <section class="setting-section" id="comfortSettings">
+        <div class="section-title" data-text="comfort">Reading and composing</div>
+        <div class="grid-two">
+          <label><span data-text="textSize">Text size</span><select id="readingSize"><option value="default" data-text="defaultSize">Theme default</option><option value="large" data-text="largeSize">Large</option><option value="larger" data-text="largerSize">Extra large</option></select></label>
+          <label><span data-text="spacing">Message spacing</span><select id="readingSpacing"><option value="default" data-text="defaultSize">Theme default</option><option value="comfortable" data-text="comfortable">Comfortable</option></select></label>
+        </div>
+        <label><span data-text="sendBehavior">Send shortcut</span><select id="sendBehavior"><option value="enter" data-text="enterSends">Enter sends · Shift+Enter adds a line</option><option value="modifier" data-text="modifierSends">Ctrl/Cmd+Enter sends · Enter adds a line</option></select></label>
+        <button id="usageButton" class="secondary-button full" data-text="tokenUsage">Token usage</button>
+        <button id="openChatBackups" class="secondary-button full" data-text="chatBackups">Chat backups</button>
+      </section>
+      <details class="keyboard-help"><summary data-text="keyboardShortcuts">Keyboard shortcuts</summary><dl><dt data-text="send">Send message</dt><dd><kbd>Enter</kbd></dd><dt data-text="newLine">New line</dt><dd><kbd>Shift + Enter</kbd></dd><dt data-text="stop">Stop response</dt><dd><kbd>Ctrl / Cmd + Shift + X</kbd></dd><dt data-text="closePanels">Close panels</dt><dd><kbd>Escape</kbd></dd></dl></details>
+    </aside>
+    <div class="overlay" id="overlay"></div>
+    <div class="toast" id="toast" role="status"></div>
+  </div>
+  <script type="module" src="/assets/app.js?v=43"></script>
+</body>
+</html>

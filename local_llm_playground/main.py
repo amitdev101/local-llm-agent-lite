@@ -70,7 +70,7 @@ def main() -> None:
     ensure_runtime(ROOT)
     import uvicorn
 
-    path = "/classic/" if args.classic else "/frontend2/" if ensure_frontend(ROOT) else "/"
+    path = "/classic/" if args.classic else "/frontend/" if ensure_frontend(ROOT) else "/"
     url = f"http://127.0.0.1:{args.port}{path}"
     if os.name == "nt":
         clear_stale_server(args.port)

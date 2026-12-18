@@ -27,7 +27,7 @@ except ImportError:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FRONTEND = ROOT / "frontend"
+FRONTEND = ROOT / "frontendStandalone"
 OUT = ROOT / "docs" / "images" / "themes"
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / ".playwright-browsers"))
 CHAT_ID = "fixture-chat-01"

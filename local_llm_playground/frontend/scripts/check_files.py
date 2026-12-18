@@ -251,7 +251,7 @@ def run(browser, base, backend, model):
         route.continue_()
 
     context.route("**/*", local_only)
-    assert page.goto(base + "/frontend2/").ok
+    assert page.goto(base + "/frontend/").ok
     load_model(page, model)
     check_files(page, backend, requests)
     check_documents(page, backend, requests)
@@ -260,8 +260,8 @@ def run(browser, base, backend, model):
 
 
 def main():
-    if not (ROOT / "frontend2/dist/index.html").is_file():
-        raise SystemExit("Build frontend2 with pnpm run build first")
+    if not (ROOT / "frontend/dist/index.html").is_file():
+        raise SystemExit("Build frontend with pnpm run build first")
     with tempfile.TemporaryDirectory(prefix=".files-", dir=ROOT / "tests") as directory:
         backend, model = isolated_backend(Path(directory).resolve(), None)
         backend.Llama = RecordingModel

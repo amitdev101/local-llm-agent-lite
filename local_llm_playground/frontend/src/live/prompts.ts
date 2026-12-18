@@ -1,4 +1,4 @@
-import presets from '../../../frontend/presets.json'
+import presets from '../../../frontendStandalone/presets.json'
 import type { ResponseSettings } from './models.svelte'
 import { options, prefix } from './local.svelte'
 

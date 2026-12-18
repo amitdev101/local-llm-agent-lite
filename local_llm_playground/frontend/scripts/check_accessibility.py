@@ -25,7 +25,7 @@ def seed(backend, base):
             + "| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |"
         ),
     })
-    return base + "/frontend2/#" + chat
+    return base + "/frontend/#" + chat
 
 
 def focused(control):
@@ -238,7 +238,7 @@ def run(browser, base, backend, model):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="frontend2-a11y-") as directory:
+    with tempfile.TemporaryDirectory(prefix="frontend-a11y-") as directory:
         backend, model = isolated_backend(Path(directory).resolve(), None)
         with serve(backend) as base, sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="msedge" if os.name == "nt" else None, headless=True)

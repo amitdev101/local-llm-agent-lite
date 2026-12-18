@@ -1,8 +1,10 @@
-# Frontend 2 · A quiet workspace for local models
+# Fieldwork · A quiet workspace for local models
 
-**Revision 9 · 18 December 2026 · Fieldwork adopted as the default**
+**Revision 10 · Fieldwork is the default browser client**
 
-The [live app](./README.md) is now the default at [`/`](http://127.0.0.1:8000/) and [`/frontend2/`](http://127.0.0.1:8000/frontend2/). Running `python local_llm_playground/main.py` opens `/frontend2/`. The existing `--frontend2` flag remains compatible. Use `--classic` to open the original playground at [`/classic/`](http://127.0.0.1:8000/classic/). Both clients share the same FastAPI server and saved conversations.
+**Next project** — [Bring the single-model coding agent into Fieldwork](./agent-plan.md). The plan below records the original chat, workspace tools and rollout decisions for stages 1–6.
+
+The [live app](./README.md) is now the default at [`/`](http://127.0.0.1:8000/) and [`/frontend/`](http://127.0.0.1:8000/frontend/). Running `python local_llm_playground/main.py` opens `/frontend/`. The existing `--frontend2` flag remains compatible. Use `--classic` to open the original playground at [`/classic/`](http://127.0.0.1:8000/classic/). Both clients share the same FastAPI server and saved conversations.
 
 The [Stage 6 adoption review](./adoption.md) records the comparison before the default changed. Fieldwork met the three measured performance targets and used more JavaScript heap than the original.
 
@@ -25,7 +27,7 @@ Run the standalone fixture with Vite on loopback or double-click the self-contai
 | Review | Inspect a proposed edit and see how approving or declining changes the simulated result. |
 | Settings | Preview appearance changes against a conversation, then apply or cancel. |
 
-These four screens define the prototype. The sections below describe the design goals and acceptance criteria for the live app, which first shipped at `/frontend2/` in stage 2.
+These four screens define the prototype. The sections below describe the design goals and acceptance criteria for the live app, which first shipped in stage 2.
 
 ## The first conversation
 
@@ -149,15 +151,15 @@ Ratios use WCAG relative luminance against the less favorable of canvas and surf
 | Fetch, readable streams and typed modules | FastAPI already handles routing, inference and storage. A single-page client can use those contracts directly. Keep parsing independent of the UI. |
 | Node test runner and Python Playwright | Test stream and preference logic in isolation, then exercise the mounted build with simulated inference. |
 
-Fieldwork talks to the [FastAPI backend](../backend.py) over HTTP and reads [shared prompt presets](../frontend/presets.json) at build time. The [classic controller](../frontend/app.js) remains separate. The measurements compare the two complete clients, including how much of a long conversation each renders.
+Fieldwork talks to the [FastAPI backend](../backend.py) over HTTP and reads [shared prompt presets](../frontendStandalone/presets.json) at build time. The [classic controller](../frontendStandalone/app.js) remains separate. The measurements compare the two complete clients, including how much of a long conversation each renders.
 
 ### Source layout
 
 ```text
-frontend2/
+frontend/
   index.html             entry and early appearance initialization
   preview.html           self-contained stage 1 demo
-  vite.config.ts         /frontend2/ base, development proxies and demo mode
+  vite.config.ts         /frontend/ base, development proxies and demo mode
   src/
     main.ts              production entry
     live/                Live.svelte, API, chat state, tools, appearance and libraries
@@ -167,7 +169,7 @@ frontend2/
   dist/                  production files served by FastAPI
 ```
 
-**Deployment.** Vite proxies API and classic playground requests to the local Python server during development. FastAPI serves the included production build at `/` and mounts only `dist/` at `/frontend2/`. Keep API paths root-relative and chat selection in the URL fragment. The [startup helper](../playground_startup.py) reuses a working Python environment or installs missing dependencies in `local_llm_playground/.venv`. If Fieldwork assets are incomplete, it tries a frozen pnpm install and build via pnpm or npx. If that fails, the classic app remains available at `/` and `/classic/`. See [development and recovery](./README.md#development).
+**Deployment.** Vite proxies API and classic playground requests to the local Python server during development. FastAPI serves the included production build at `/` and mounts only `dist/` at `/frontend/`. Keep API paths root-relative and chat selection in the URL fragment. The [startup helper](../playground_startup.py) reuses a working Python environment or installs missing dependencies in `local_llm_playground/.venv`. If Fieldwork assets are incomplete, it tries a frozen pnpm install and build via pnpm or npx. If that fails, the classic app remains available at `/` and `/classic/`. See [development and recovery](./README.md#development).
 
 ## State ownership
 
@@ -190,7 +192,7 @@ Restore a saved planning draft with its read-only restriction. If attachments ca
 
 | Area | Contract and handling |
 | --- | --- |
-| Startup | Read `/api/status`, `/api/models`, `/api/settings` and `/api/chats`. Render independent errors with Retry. Match the [classic startup behavior](../frontend/app.js#L1179) by auto-loading only a discovered saved model when status is `not_loaded` and `auto_load_suppressed` is false. Use `loaded_settings` for active values and mark unapplied changes as requiring reload. |
+| Startup | Read `/api/status`, `/api/models`, `/api/settings` and `/api/chats`. Render independent errors with Retry. Match the [classic startup behavior](../frontendStandalone/app.js#L1179) by auto-loading only a discovered saved model when status is `not_loaded` and `auto_load_suppressed` is false. Use `loaded_settings` for active values and mark unapplied changes as requiring reload. |
 | Model | Use `POST /api/model/load` and `/api/model/unload`. Refresh status through transitions. Preserve drafts after failure, idle unload and model changes. When the selected path differs from the loaded one, show **Load** and block generation, including shortcuts, retries and branches. Pending GPU or context edits for the same model show **Reload** and leave loaded values in effect. |
 | Conversation | Create via `POST /api/chats`, open via `GET /api/chats/{chat_id}`. Restore the matching draft and preferences. Ignore stale navigation responses and protect typing during startup. |
 | Context | Debounce `POST /api/context-preview` when idle. Show estimated prompt tokens, context size, tool tokens and trimming. The prompt estimate already includes tool tokens. Label cached estimates during generation. Defer finer category breakdowns until the API provides them. |
@@ -200,7 +202,7 @@ Restore a saved planning draft with its read-only restriction. If attachments ca
 
 Keep the stream reader outside the transcript component so navigation cannot redirect tokens into another chat. Batch visible updates once per animation frame and flush on terminal events. Show plain text while streaming, then render safe Markdown with raw HTML disabled, sanitized links and lazy code highlighting. Block automatic remote image loads. Never use model output as an instruction to grant tool access.
 
-From stage 2, [separate model reasoning](../frontend/app.js#L653) before rendering. Buffer partial `<think>` and `</think>` tags across chunks. Keep reasoning in a collapsed section and preserve the reader's expansion choice. If a stream ends inside that section, keep the unfinished trace there. Use only the answer's original Markdown for Copy, comparison and Markdown export, including after reopening the chat.
+From stage 2, [separate model reasoning](../frontendStandalone/app.js#L653) before rendering. Buffer partial `<think>` and `</think>` tags across chunks. Keep reasoning in a collapsed section and preserve the reader's expansion choice. If a stream ends inside that section, keep the unfinished trace there. Use only the answer's original Markdown for Copy, comparison and Markdown export, including after reopening the chat.
 
 Follow [existing keyboard and draft behavior](../docs/usability.md). Respect IME composition, Enter preference, Shift+Enter, Ctrl/Cmd+Shift+X and Escape. Restore focus after dialogs close. Announce start, stop, errors and completion through a polite status region without reading every token. Keep text selection and scroll position stable while the user reads earlier turns.
 
@@ -223,7 +225,7 @@ Advance only when a completed **assistant** reply matches the chat and request I
 | --- | --- |
 | Retry interrupted answer | Fetch the latest chat first. If already complete, display the saved answer. Otherwise retry only the latest unchanged failed, stopped or interrupted turn with its original ID and saved options. Preserve partial answers and unrelated drafts. |
 | Resume unanswered prompt | If the [last saved user turn](../backend.py#L1319) has no assistant response, wait for idle and refetch the chat. If still unanswered, offer **Resume** on the user message with the saved request ID, settings and fresh consent. Stay in that chat even if branch creation succeeded before generation failed. |
-| Continue | Enable only on the [latest completed answer](../frontend/app.js#L739) in an active, idle chat. Recheck the last message ID before appending a visible `Continue.` as a new request. If the conversation advanced, refresh it instead. Keep the current draft separate. |
+| Continue | Enable only on the [latest completed answer](../frontendStandalone/app.js#L739) in an active, idle chat. Recheck the last message ID before appending a visible `Continue.` as a new request. If the conversation advanced, refresh it instead. Keep the current draft separate. |
 | Regenerate | Branch from a completed assistant message in an active chat. Omit both `message` and `response_settings` to keep the original prompt and options. |
 | Run alternative | Select the loaded model first. Branch from the comparison group's original answer with `message_id` and a complete snapshot of the desired `response_settings`. Omit `message` even if unchanged text is available. |
 | Edit prompt | Branch with the revised `message`. The server assigns a new request ID, so this answer is outside the original comparison group. Offer Retry for an incomplete response. |
@@ -231,11 +233,11 @@ Advance only when a completed **assistant** reply matches the chat and request I
 
 For all branches, call [POST /api/chats/{chat_id}/branch](../backend.py#L1013) with the completed assistant ID. Then send the returned final user request to the new chat's generate endpoint with the actual loaded model as `expected_model_path`. Do not append a second user message or mint a client ID. If generation fails, resume in that branch.
 
-**Keep alternatives together.** The [comparison endpoint](../backend.py#L1057) matches prompt and request ID and lists direct children. For **Run alternative**, use the returned `original.chat_id` and `original.message_id` as the [classic UI does](../frontend/conversation-tools.js#L272). If B is an alternative to A, starting C from B's comparison still creates C under A. Refetch Compare after completion. For older nested branches, show the group returned by the server without promising a complete tree.
+**Keep alternatives together.** The [comparison endpoint](../backend.py#L1057) matches prompt and request ID and lists direct children. For **Run alternative**, use the returned `original.chat_id` and `original.message_id` as the [classic UI does](../frontendStandalone/conversation-tools.js#L272). If B is an alternative to A, starting C from B's comparison still creates C under A. Refetch Compare after completion. For older nested branches, show the group returned by the server without promising a complete tree.
 
 Comparison cards expose the saved query but omit workspace activity. Fetch individual chats by card ID to show observed calls from the matching messages. Label unavailable permissions and folder details **Unknown**. A missing tool call cannot establish that access was disabled.
 
-**Keep search separate.** For an opted-in search, [capture the custom query or plain typed text](../frontend/addons.js#L301) before [attaching file contents](../frontend/app.js#L236). Never derive a query from the assembled model message or chat history. Preserve the exact query through edits, refresh and queue recovery unless explicitly revised. Show the query and configured search destination before dispatch.
+**Keep search separate.** For an opted-in search, [capture the custom query or plain typed text](../frontendStandalone/addons.js#L301) before [attaching file contents](../frontendStandalone/app.js#L236). Never derive a query from the assembled model message or chat history. Preserve the exact query through edits, refresh and queue recovery unless explicitly revised. Show the query and configured search destination before dispatch.
 
 The [retry handler](../backend.py#L1317) restores a saved `web_query` even when the client omits it. Require **Search again** before Retry or Resume, including chats created in the classic playground. If declined, do not submit the same ID. Offer an editable new prompt with search off and wait for explicit Send. The branch endpoint drops the source query.
 

@@ -63,7 +63,7 @@ def run(browser, url):
     page.clock.install()
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    page.goto(url + "/frontend2/#beef-00")
+    page.goto(url + "/frontend/#beef-00")
     turns = page.locator(".read [data-message-id]")
     earlier = page.get_by_role("button", name="Show earlier messages")
     newer = page.get_by_role("button", name="Show newer messages")

@@ -21,13 +21,13 @@ def main():
     if "index.html" not in expected:
         raise SystemExit("Build the live client first with pnpm run build.")
     with tempfile.TemporaryDirectory(dir=SOURCE.parent / "tests", prefix=".rebuild-") as tmp:
-        copy = Path(tmp) / "frontend2"
+        copy = Path(tmp) / "frontend"
         shutil.copytree(SOURCE / "src", copy / "src")
         for filename in ("package.json", "pnpm-lock.yaml", "vite.config.ts", "tsconfig.json", "index.html"):
             shutil.copyfile(SOURCE / filename, copy / filename)
-        presets = SOURCE.parent / "frontend" / "presets.json"
-        (copy.parent / "frontend").mkdir()
-        shutil.copyfile(presets, copy.parent / "frontend" / presets.name)
+        presets = SOURCE.parent / "frontendStandalone" / "presets.json"
+        (copy.parent / "frontendStandalone").mkdir()
+        shutil.copyfile(presets, copy.parent / "frontendStandalone" / presets.name)
         for args in (["--version"], ["install", "--frozen-lockfile", "--offline"], ["run", "build"]):
             subprocess.run([pnpm, *args], cwd=copy, check=True)
         actual = manifest(copy / "dist")

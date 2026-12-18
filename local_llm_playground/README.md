@@ -1,6 +1,6 @@
 # 🌐 Local LLM Playground
 
-**Fieldwork (Frontend2)** is the default browser interface for local GGUF chat. It streams responses, lets you compare models and keeps conversations on the same server as the classic playground.
+**Fieldwork** is the default browser interface for local GGUF chat. It streams responses, lets you compare models and keeps conversations on the same server as the classic playground.
 
 ## 🚀 Run
 
@@ -10,26 +10,35 @@ From the repository root, use **64-bit Python 3.12**.
 python local_llm_playground/main.py
 ```
 
-Wait for the browser to open. You can also visit [Fieldwork](http://127.0.0.1:8000/) on the running server. Both `/` and `/frontend2/` serve the same interface.
+Wait for the browser to open. You can also visit [Fieldwork](http://127.0.0.1:8000/) on the running server. Both `/` and `/frontend/` serve the same interface.
 
 1. Add a compatible `.gguf` file to the repository’s `models/` directory or choose **Local models → Get models** to download one.
 2. Open the model picker below the message box, select the model and click **Load**. Try **2,048** context tokens and **0** GPU layers for a first CPU run.
 3. Ask a question. **Enter** sends, **Shift+Enter** adds a line and **Stop** interrupts a reply. Choose **Settings** to customize the theme.
 
-![Fieldwork showing a table comparing two local models](frontend2/docs/images/fieldwork-chat.png)
+![Fieldwork showing a table comparing two local models](frontend/docs/images/fieldwork-chat.png)
 
 | Dark mode | Mobile |
 | --- | --- |
-| <img src="frontend2/docs/images/fieldwork-code.png" alt="Dark chat with a Python code example" width="620"> | <img src="frontend2/docs/images/fieldwork-mobile.png" alt="Mobile chat about context windows" width="210"> |
+| <img src="frontend/docs/images/fieldwork-code.png" alt="Dark chat with a Python code example" width="620"> | <img src="frontend/docs/images/fieldwork-mobile.png" alt="Mobile chat about context windows" width="210"> |
 
-*The screenshots use sample conversations and illustrative metrics.* [Compare all four themes in light, dark and mobile views](../README.md#fieldwork-themes). See the [Fieldwork guide](frontend2/README.md) for keyboard shortcuts, response settings, attachments, model comparisons, search and workspace tools.
+*The screenshots use sample conversations and illustrative metrics.* [Compare all four themes in light, dark and mobile views](../README.md#fieldwork-themes). See the [Fieldwork guide](frontend/README.md) for keyboard shortcuts, response settings, attachments, model comparisons, search and workspace tools.
+
+## Which frontend to edit
+
+| Interface | Source | Browser path |
+| --- | --- | --- |
+| Fieldwork (default) | [frontend/](frontend/README.md) · Svelte and TypeScript | `/` or `/frontend/` |
+| Classic (standalone) | [frontendStandalone/](frontendStandalone/) · HTML, CSS and JavaScript | `/classic/` |
+
+FastAPI serves only Fieldwork’s compiled `frontend/dist/` at its browser path. The classic client uses `/assets/`. Existing `/frontend2/` bookmarks and browser preferences continue to work. See the [proposed coding agent integration](frontend/agent-plan.md) for future work.
 
 ## What the launcher sets up
 
-- **Browser dependencies** ship in [`frontend2/dist/`](frontend2/dist/). Normal launches need no Node.js, pnpm or frontend build.
+- **Browser dependencies** ship in [`frontend/dist/`](frontend/dist/). Normal launches need no Node.js, pnpm or frontend build.
 - **Python dependencies** are reused when already available, including a working custom GPU setup. Otherwise the launcher creates `local_llm_playground/.venv` and installs the [playground packages](requirements-runtime.txt) there. Allow internet access for the first install. Subsequent launches reuse that environment.
 - **GGUF inference** uses a CPU build by default on a fresh install. Windows x64 with Python 3.12 has a prebuilt wheel. Other combinations may need a C++ build toolchain. Choose a compatible model separately.
-- **Recovery** handles a missing or incomplete browser bundle. With pnpm or npx available, the launcher tries to restore dependencies from the lockfile and rebuild. If that fails it serves the classic interface. Restore `frontend2/dist/` from the repository to get Fieldwork back.
+- **Recovery** handles a missing or incomplete browser bundle. With pnpm or npx available, the launcher tries to restore dependencies from the lockfile and rebuild. If that fails it serves the classic interface. Restore `frontend/dist/` from the repository to get Fieldwork back.
 
 | Launch option | Effect |
 | --- | --- |
@@ -40,9 +49,9 @@ Wait for the browser to open. You can also visit [Fieldwork](http://127.0.0.1:80
 
 ## Classic interface reference
 
-The following controls and screenshots describe the original interface at [`/classic/`](http://127.0.0.1:8000/classic/). For the default interface, follow the [Fieldwork guide](frontend2/README.md).
+The following controls and screenshots describe the original interface at [`/classic/`](http://127.0.0.1:8000/classic/). For the default interface, follow the [Fieldwork guide](frontend/README.md).
 
-The workspace shell uses React and is built with Vite. FastAPI serves the checked-in browser assets, so the Python command above starts the app. See the [React frontend README](frontendReact/README.md) for the source layout and build command.
+FastAPI serves the [classic browser assets](frontendStandalone/) directly. For Fieldwork’s Svelte source and Vite build instructions, see the [frontend guide](frontend/README.md).
 
 ## Get models
 
@@ -52,9 +61,9 @@ Supports public repositories without sign-in and complete single-file GGUF model
 
 ## 🎨 Themes and screenshots
 
-Open **Settings → Appearance** to choose **Playground**, **ChatGPT**, **Claude**, or **GitHub Copilot**, in **Light**, **Dark**, or **Follow system**. New browser profiles open with Playground and follow the system color mode. Switching preserves drafts, response preferences, and an ongoing response. Appearance stays in this browser.
+Open **Settings → Appearance** to choose **ChatGPT**, **Claude**, or **GitHub Copilot** in **Light**, **Dark**, or **Follow system** mode. Switching preserves drafts, response preferences, and an ongoing response. Appearance stays in this browser.
 
-These Playwright captures show the three alternate themes. Conversations and metrics are deterministic sample data.
+These Playwright captures show the classic themes. Conversations and metrics are deterministic sample data.
 
 | Theme | Light | Dark |
 | --- | --- | --- |
@@ -62,7 +71,7 @@ These Playwright captures show the three alternate themes. Conversations and met
 | Claude | ![Claude light theme with grouped composer controls](docs/images/themes/claude-light.png) | ![Claude dark theme with grouped composer controls](docs/images/themes/claude-dark.png) |
 | GitHub Copilot | ![GitHub Copilot light theme with grouped composer controls](docs/images/themes/github-copilot-light.png) | ![GitHub Copilot dark theme with grouped composer controls](docs/images/themes/github-copilot-dark.png) |
 
-Customize names, logos, wording, colors, fonts, buttons, and supported component positions in each theme's JSON/CSS pair in [`frontend/themes/`](frontend/themes/). Follow the [theme customization guide](docs/themes.md). These local recreations provide the playground's chat features; product cloud services are outside their scope.
+Customize names, logos, wording, colors, fonts, buttons, and supported component positions in each theme's JSON/CSS pair in [`frontendStandalone/themes/`](frontendStandalone/themes/). Follow the [theme customization guide](docs/themes.md). These local recreations provide the playground's chat features; product cloud services are outside their scope.
 
 ### Composer controls
 
@@ -94,7 +103,7 @@ Use the sidebar search to find chat titles or matching messages in the selected 
 
 **Settings → Model loading → Model guidance** shows available RAM and disk space and offers CPU starter settings. The RAM comparison uses file size as a rough guide. The model runtime and context use additional memory. See the [GGUF quantization reference](https://huggingface.co/docs/hub/en/gguf#quantization-types) for filename labels such as Q4 and Q8.
 
-**Library** contains reusable response profiles and saved prompts. Start with General, Coding, or Writing, or save the current response settings as your own profile. Profiles apply to the next response in this chat and leave server defaults alone. Prompt templates fill the composer; when a draft exists, choose **Add to draft** or **Replace draft**. Three starter prompts also appear in an empty chat. Custom library items stay in this browser; built-in entries are editable in [`frontend/presets.json`](frontend/presets.json).
+**Library** contains reusable response profiles and saved prompts. Start with General, Coding, or Writing, or save the current response settings as your own profile. Profiles apply to the next response in this chat and leave server defaults alone. Prompt templates fill the composer; when a draft exists, choose **Add to draft** or **Replace draft**. Three starter prompts also appear in an empty chat. Custom library items stay in this browser; built-in entries are editable in [`frontendStandalone/presets.json`](frontendStandalone/presets.json).
 
 Use fields such as `{{language}}` and `{{topic}}` in a saved prompt. When you use it, fill each field once to replace every occurrence before adding the prompt to the composer.
 

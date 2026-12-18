@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const frontend = join(__dirname, "../frontend");
+const frontend = join(__dirname, "../frontendStandalone");
 const html = readFileSync(join(frontend, "index.html"), "utf8");
 const app = readFileSync(join(frontend, "app.js"), "utf8").replace(/\r/g, "")
   .replace(/^import .*;\n/gm, "")

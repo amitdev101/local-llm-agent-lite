@@ -39,7 +39,7 @@ class RecoveryTests(unittest.TestCase):
         root = Path(self.temp.name).resolve()
         root.relative_to(tests_dir)
         self.addCleanup(self.temp.cleanup)
-        (root / "frontend").mkdir()
+        (root / "frontendStandalone").mkdir()
         (root / "model_capabilities.json").write_text('{"test.gguf": "supported"}', encoding="utf-8")
         # Execute the actual module with a temporary __file__ so import-time
         # directory/log initialization cannot touch personal chats or models.

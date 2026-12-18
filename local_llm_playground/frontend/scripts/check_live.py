@@ -78,7 +78,7 @@ def import_backend(project):
 
 def isolated_backend(project, gguf):
     root = project / ROOT.name
-    for folder in ("frontend", "frontend2/dist"):
+    for folder in ("frontendStandalone", "frontend/dist"):
         shutil.copytree(ROOT / folder, root / folder)
     if (ROOT / "frontendReact/workspace").is_dir():
         shutil.copytree(ROOT / "frontendReact/workspace", root / "frontendReact/workspace")
@@ -490,7 +490,7 @@ def check_layout(page, screenshots, name):
                    controls.scrollWidth <= controls.clientWidth + 1
         }"""), f"Overflow at {width}px"
         if screenshots:
-            page.screenshot(path=ROOT / f"frontend2/test-results/live-{name}-{width}.png")
+            page.screenshot(path=ROOT / f"frontend/test-results/live-{name}-{width}.png")
     page.set_viewport_size(initial)
     print(f"PASS {name} composer fits from 320 to 1440 pixels", flush=True)
 
@@ -517,10 +517,10 @@ def run(browser, base, backend, model, real, screenshots):
 
     context.route("**/*", local_only)
     default = page.request.get(base + "/")
-    assert default.ok and default.body() == (ROOT / "frontend2/dist/index.html").read_bytes()
+    assert default.ok and default.body() == (ROOT / "frontend/dist/index.html").read_bytes()
     legacy = page.request.get(base + "/classic/")
-    assert legacy.ok and legacy.body() == (ROOT / "frontend/index.html").read_bytes()
-    assert page.goto(base + "/frontend2/").ok
+    assert legacy.ok and legacy.body() == (ROOT / "frontendStandalone/index.html").read_bytes()
+    assert page.goto(base + "/frontend/").ok
     expect(page.locator(".workspace")).to_be_visible()
     expect(button(page, "Demo")).to_have_count(0)
     expect(page.get_by_text("Alpine color palette")).to_have_count(0)
@@ -549,8 +549,8 @@ def main():
     args = parser.parse_args()
     if args.gguf and (not args.gguf.is_file() or args.gguf.suffix.lower() != ".gguf"):
         parser.error("--gguf requires an existing local .gguf file")
-    if not (ROOT / "frontend2/dist/index.html").is_file():
-        parser.error("Build frontend2 with pnpm run build before running this check")
+    if not (ROOT / "frontend/dist/index.html").is_file():
+        parser.error("Build frontend with pnpm run build before running this check")
     with tempfile.TemporaryDirectory(prefix=".live-", dir=ROOT / "tests") as directory:
         backend, model = isolated_backend(Path(directory).resolve(), args.gguf)
         with serve(backend) as base, sync_playwright() as playwright:

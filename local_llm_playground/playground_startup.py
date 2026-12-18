@@ -43,10 +43,10 @@ def ensure_runtime(root: Path) -> None:
 
 def frontend_ready(root: Path) -> bool:
     """Check the production entry point and its actual Vite output names."""
-    dist = root / "frontend2" / "dist"
+    dist = root / "frontend" / "dist"
     try:
         html = (dist / "index.html").read_text(encoding="utf-8")
-        files = re.findall(r'(?:src|href)="/frontend2/assets/([A-Za-z0-9_.-]+)"', html)
+        files = re.findall(r'(?:src|href)="/frontend/assets/([A-Za-z0-9_.-]+)"', html)
         return (any(name.endswith(".js") for name in files)
                 and any(name.endswith(".css") for name in files)
                 and all((dist / "assets" / name).is_file() and (dist / "assets" / name).stat().st_size
@@ -60,7 +60,7 @@ def ensure_frontend(root: Path) -> bool:
     # source-only or incomplete checkout needs the Node toolchain.
     if frontend_ready(root):
         return True
-    source = root / "frontend2"
+    source = root / "frontend"
     manifest = source / "package.json"
     if manifest.is_file() and (source / "pnpm-lock.yaml").is_file():
         try:
@@ -78,5 +78,5 @@ def ensure_frontend(root: Path) -> bool:
         except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
             print(f"Could not rebuild Fieldwork. {error}", file=sys.stderr)
     print("Fieldwork assets are incomplete. Opening the classic playground instead. "
-          "Restore frontend2/dist from the repository or install Node.js 24 and retry.", file=sys.stderr)
+          "Restore frontend/dist from the repository or install Node.js 24 and retry.", file=sys.stderr)
     return False

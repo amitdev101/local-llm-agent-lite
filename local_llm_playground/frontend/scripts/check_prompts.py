@@ -100,7 +100,7 @@ def prompt_set(page, screenshots):
         expect(dialog).to_be_in_viewport()
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), name
         if screenshots:
-            page.screenshot(path=ROOT / f"frontend2/test-results/prompts-{name}.png")
+            page.screenshot(path=ROOT / f"frontend/test-results/prompts-{name}.png")
     page.set_viewport_size({"width": 1440, "height": 950})
     run.click()
     return expected
@@ -160,7 +160,7 @@ def run(browser, base, backend, model, screenshots):
         route.continue_()
 
     context.route("**/*", local_only)
-    assert page.goto(base + "/frontend2/").ok
+    assert page.goto(base + "/frontend/").ok
     load_model(page, model)
     source = button(page.get_by_role("navigation", name="Chat history"), SEARCH)
     source.click()
@@ -184,8 +184,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshots", action="store_true", help="save layout captures under test-results/")
     args = parser.parse_args()
-    if not (ROOT / "frontend2/dist/index.html").is_file():
-        parser.error("Build frontend2 with pnpm run build first")
+    if not (ROOT / "frontend/dist/index.html").is_file():
+        parser.error("Build frontend with pnpm run build first")
     with tempfile.TemporaryDirectory(prefix=".prompts-", dir=ROOT / "tests") as directory:
         backend, model = isolated_backend(Path(directory).resolve(), None)
         with serve(backend) as base, sync_playwright() as playwright:

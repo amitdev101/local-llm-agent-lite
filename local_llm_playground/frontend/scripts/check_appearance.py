@@ -282,7 +282,7 @@ def run(browser, base, backend, model, project, screenshots):
 
     def capture(name):
         if screenshots:
-            page.screenshot(path=ROOT / f"frontend2/test-results/appearance-{name}.png")
+            page.screenshot(path=ROOT / f"frontend/test-results/appearance-{name}.png")
 
     def local_only(route):
         if not route.request.url.startswith(base + "/"):
@@ -292,7 +292,7 @@ def run(browser, base, backend, model, project, screenshots):
 
     context.route("**/*", local_only)
     try:
-        assert page.goto(base + "/frontend2/").ok
+        assert page.goto(base + "/frontend/").ok
         load_model(page, model)
         check_stream(page, backend.runtime.llm, capture)
         check_layout(page, capture)

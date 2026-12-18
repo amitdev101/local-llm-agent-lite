@@ -39,27 +39,31 @@ def check_launcher(root, args, path):
 
 def check_original(client):
     for url, file in (
-        ("/classic/", "frontend/index.html"),
-        ("/assets/app.js", "frontend/app.js"),
+        ("/classic/", "frontendStandalone/index.html"),
+        ("/assets/app.js", "frontendStandalone/app.js"),
     ):
         response = client.get(url, follow_redirects=False)
         assert response.status_code == 200 and response.content == (ROOT / file).read_bytes(), url
 
 
 def check_mount(client, root):
-    dist = ROOT / "frontend2/dist"
-    index = client.get("/frontend2/", follow_redirects=False)
+    dist = ROOT / "frontend/dist"
+    index = client.get("/frontend/", follow_redirects=False)
     assert index.status_code == 200 and index.content == (dist / "index.html").read_bytes()
     assert client.get("/", follow_redirects=False).raise_for_status().content == index.content
-    assets = re.findall(r'(?:src|href)="(/frontend2/assets/[^"]+)"', index.text)
+    assert client.get("/frontend2/").raise_for_status().content == index.content
+    assets = re.findall(r'(?:src|href)="(/frontend/assets/[^"]+)"', index.text)
     assert any(url.endswith(".js") for url in assets) and any(url.endswith(".css") for url in assets)
-    for url in [*assets, "/frontend2/licenses.txt"]:
+    for url in [*assets, "/frontend/licenses.txt"]:
         response = client.get(url).raise_for_status()
-        assert response.content == (dist / url.removeprefix("/frontend2/")).read_bytes(), url
+        assert response.content == (dist / url.removeprefix("/frontend/")).read_bytes(), url
+        assert client.get(url.replace("/frontend/", "/frontend2/")).raise_for_status().content == response.content
     # Put a real sibling of dist in the temporary copy so a mount of the
-    # entire frontend2 directory would expose it and fail this check.
-    (root / "frontend2/preview.html").write_text("Private fixture", encoding="utf-8")
+    # entire frontend directory would expose it and fail this check.
+    (root / "frontend/preview.html").write_text("Private fixture", encoding="utf-8")
+    assert client.get("/frontend/preview.html").status_code == 404
     assert client.get("/frontend2/preview.html").status_code == 404
+    assert client.get("/assets/src/main.ts").status_code == 404
 
 
 def save_conversation(client, backend, model):
@@ -90,9 +94,10 @@ def check_fallback(project, saved):
     check_launcher(original.ROOT, ["--frontend2"], "/")
     with TestClient(original.app) as client:
         check_original(client)
-        assert client.get("/").raise_for_status().content == (ROOT / "frontend/index.html").read_bytes()
+        assert client.get("/").raise_for_status().content == (ROOT / "frontendStandalone/index.html").read_bytes()
+        assert client.get("/frontend/").status_code == 404
         assert client.get("/frontend2/").status_code == 404
-        assert client.get("/frontend2/licenses.txt").status_code == 404
+        assert client.get("/frontend/licenses.txt").status_code == 404
         check_saved_chat(client, saved)
 
 
@@ -100,10 +105,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".rollback-", dir=ROOT / "tests") as directory:
         project = Path(directory).resolve()
         backend, model = isolated_backend(project, None)
-        check_launcher(backend.ROOT, [], "/frontend2/")
-        check_launcher(backend.ROOT, ["--frontend2"], "/frontend2/")
+        check_launcher(backend.ROOT, [], "/frontend/")
+        check_launcher(backend.ROOT, ["--frontend2"], "/frontend/")
         check_launcher(backend.ROOT, ["--classic"], "/classic/")
-        check_launcher(backend.ROOT, ["--no-browser", "--port", "8200"], "/frontend2/")
+        check_launcher(backend.ROOT, ["--no-browser", "--port", "8200"], "/frontend/")
         with TestClient(backend.app) as client:
             check_mount(client, backend.ROOT)
             saved = save_conversation(client, backend, model)
@@ -111,7 +116,7 @@ def main():
             check_saved_chat(client, saved)
         print("PASS default launch, production assets and return to the original app with shared history")
 
-        dist = project / ROOT.name / "frontend2/dist"
+        dist = project / ROOT.name / "frontend/dist"
         (dist / "index.html").rename(project / "disabled-index.html")
         check_fallback(project, saved)
         print("PASS missing index falls back to the original app and leaves stale assets unmounted")

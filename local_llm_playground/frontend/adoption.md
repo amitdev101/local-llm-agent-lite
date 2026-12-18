@@ -2,7 +2,7 @@
 
 **Stage 6 · Measured 17 December 2026 · Reviewed 18 December 2026**
 
-**Decision.** Fieldwork is now the approved default. The launcher opens [`/frontend2/`](http://127.0.0.1:8000/frontend2/), and [`/`](http://127.0.0.1:8000/) serves the same app. The original playground remains available at [`/classic/`](http://127.0.0.1:8000/classic/) and through `--classic`.
+**Decision.** Fieldwork is now the approved default. The launcher opens [`/frontend/`](http://127.0.0.1:8000/frontend/), and [`/`](http://127.0.0.1:8000/) serves the same app. The original playground remains available at [`/classic/`](http://127.0.0.1:8000/classic/) and through `--classic`.
 
 The Stage 6 comparison below used one Windows machine while Fieldwork was still opt-in. The timings and build hash describe that build. Fieldwork met the startup and input targets, displayed the latest part of a long chat sooner and used more JavaScript heap. Paged history, custom themes and manual accessibility testing remain areas for follow-up.
 

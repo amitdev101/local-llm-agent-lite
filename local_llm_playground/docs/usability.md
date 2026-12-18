@@ -38,7 +38,7 @@ Reasoning appears only when the model returns a separate thinking trace. Its sec
 | --- | --- |
 | Appearance | This browser; independent of inference settings. |
 | Reading size/spacing and send shortcut | This browser; independent of response and model settings. |
-| Library profiles and saved prompts | Custom items stay in this browser. Applying a profile affects the current chat's next response; built-in entries come from `frontend/presets.json`. |
+| Library profiles and saved prompts | Custom items stay in this browser. Applying a profile affects the current chat's next response; built-in entries come from `frontendStandalone/presets.json`. |
 | System instructions, Thinking preference, temperature, sampling, and seed | The next response in the current chat. Unsent edits are retained per chat in this browser; sent settings are stored with the conversation. A running response keeps its submitted snapshot. |
 | Save as defaults | Explicitly saves response preferences on the local server for future new chats. Existing chats keep their preferences. |
 | Use saved defaults | Copies saved response defaults into the current chat. It does not rewrite other chats or the saved defaults. |

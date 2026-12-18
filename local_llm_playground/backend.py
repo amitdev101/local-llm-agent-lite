@@ -39,8 +39,8 @@ from workspace_tools import (
 
 ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = ROOT.parent
-FRONTEND = ROOT / "frontend"
-FRONTEND2 = ROOT / "frontend2" / "dist"
+STANDALONE = ROOT / "frontendStandalone"
+FRONTEND = ROOT / "frontend" / "dist"
 DATA = ROOT / "data"
 CHATS = DATA / "chats"
 LOGS = ROOT / "logs"
@@ -455,10 +455,13 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Local LLM Playground", lifespan=lifespan)
-app.mount("/assets", StaticFiles(directory=FRONTEND), name="assets")
+app.mount("/assets", StaticFiles(directory=STANDALONE), name="assets")
 FIELDWORK_AVAILABLE = frontend_ready(ROOT)
 if FIELDWORK_AVAILABLE:
-    app.mount("/frontend2", StaticFiles(directory=FRONTEND2, html=True), name="frontend2")
+    fieldwork = StaticFiles(directory=FRONTEND, html=True)
+    app.mount("/frontend", fieldwork, name="frontend")
+    # Keep existing bookmarks and cached entry pages working on this origin.
+    app.mount("/frontend2", fieldwork, name="legacy_fieldwork")
 
 
 class LoadRequest(BaseModel):
@@ -580,12 +583,12 @@ def event(data: dict) -> str:
 
 @app.get("/")
 def index() -> FileResponse:
-    return FileResponse((FRONTEND2 if FIELDWORK_AVAILABLE else FRONTEND) / "index.html")
+    return FileResponse((FRONTEND if FIELDWORK_AVAILABLE else STANDALONE) / "index.html")
 
 
 @app.get("/classic/")
 def classic() -> FileResponse:
-    return FileResponse(FRONTEND / "index.html")
+    return FileResponse(STANDALONE / "index.html")
 
 
 def pdf_attachment_text(document: BytesIO, start_page: int | None, end_page: int | None) -> dict:

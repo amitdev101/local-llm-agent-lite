@@ -49,7 +49,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix=".usability-", dir=ROOT / "tests") as directory:
         sandbox = Path(directory).resolve(); sandbox.relative_to((ROOT / "tests").resolve())
-        shutil.copytree(ROOT / "frontend", sandbox / "frontend")
+        shutil.copytree(ROOT / "frontendStandalone", sandbox / "frontendStandalone")
         (sandbox / "model_capabilities.json").write_text('{"preview.gguf":"supported"}', encoding="utf-8")
         (sandbox / "models").mkdir(); model_path = sandbox / "models" / "preview.gguf"; model_path.touch()
         backend = types.ModuleType("playground_usability_preview"); backend.__file__ = str(sandbox / "backend.py")

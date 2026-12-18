@@ -55,7 +55,7 @@ def main():
                 results["browser"] = browser.version
             finally:
                 browser.close()
-        path = ROOT / "frontend2/test-results/memory.json"
+        path = ROOT / "frontend/test-results/memory.json"
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(results, indent=2)+"\n", encoding="utf-8")
         assert results["fieldwork"]["retained"] == 0, "Inactive Fieldwork message elements are still reachable"

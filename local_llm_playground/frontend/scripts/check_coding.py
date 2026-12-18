@@ -410,7 +410,7 @@ def run(browser, base, backend, model, file, screenshots, real):
 
     def capture(name):
         if screenshots:
-            page.screenshot(path=ROOT / f"frontend2/test-results/coding-{name}.png")
+            page.screenshot(path=ROOT / f"frontend/test-results/coding-{name}.png")
 
     def local_only(route):
         url = route.request.url
@@ -423,7 +423,7 @@ def run(browser, base, backend, model, file, screenshots, real):
 
     context.route("**/*", local_only)
     try:
-        assert page.goto(base + "/frontend2/").ok
+        assert page.goto(base + "/frontend/").ok
         load_model(page, model)
         if real:
             check_real_read(page, backend, file, capture)

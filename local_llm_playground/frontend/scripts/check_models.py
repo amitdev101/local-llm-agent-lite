@@ -1,4 +1,4 @@
-"""Test the built frontend2 model library with a temporary backend and a simulated Hub."""
+"""Test the built frontend model library with a temporary backend and a simulated Hub."""
 import os
 from pathlib import Path
 import shutil
@@ -36,7 +36,7 @@ def run(browser, base, backend, model, hub):
         route.continue_()
 
     context.route("**/*", local_only)
-    assert page.goto(base + "/frontend2/").ok
+    assert page.goto(base + "/frontend/").ok
     library = open_library(page)
     button(library, "Hardware").click()
     button(library, "Use CPU starter").wait_for()

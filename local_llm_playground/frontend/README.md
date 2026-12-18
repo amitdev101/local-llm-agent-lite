@@ -1,5 +1,7 @@
 # Fieldwork · Local chat
 
+This directory contains the default browser client. The [standalone client](../frontendStandalone/) serves the classic interface. The [agent integration plan](./agent-plan.md) describes the proposed next step beyond today's workspace tools.
+
 ## Run with a local model
 
 Fieldwork is the default playground. Run this from the repository root.
@@ -8,9 +10,9 @@ Fieldwork is the default playground. Run this from the repository root.
 python local_llm_playground/main.py
 ```
 
-The launcher opens [Fieldwork](http://127.0.0.1:8000/frontend2/). The [server root](http://127.0.0.1:8000/) serves the same app. Existing commands with `--frontend2` still work. To open the [original playground](http://127.0.0.1:8000/classic/), use `--classic` or follow **Original playground** in Fieldwork.
+The launcher opens [Fieldwork](http://127.0.0.1:8000/frontend/). The [server root](http://127.0.0.1:8000/) serves the same app. Existing commands with `--frontend2` still work. To open the [original playground](http://127.0.0.1:8000/classic/), use `--classic` or follow **Original playground** in Fieldwork.
 
-The launcher reuses a working Python environment. If dependencies are missing, it creates or reuses `local_llm_playground/.venv` and installs the [runtime packages](../requirements-runtime.txt) there as needed. First-time installation may require internet access. The repository includes the built app in `frontend2/dist/`, so you can start it without Node.js. See the [playground guide](../README.md) for setup details.
+The launcher reuses a working Python environment. If dependencies are missing, it creates or reuses `local_llm_playground/.venv` and installs the [runtime packages](../requirements-runtime.txt) there as needed. First-time installation may require internet access. The repository includes the built app in `frontend/dist/`, so you can start it without Node.js. See the [playground guide](../README.md) for setup details.
 
 ### Start a chat
 
@@ -107,14 +109,14 @@ Use **Demo** in the header for all screens, including the loading, error and 500
 
 ## Development
 
-Use Node.js 24 and pnpm 11.25.0 to change the frontend. Start the Python server from the repository root with `python local_llm_playground/main.py --no-browser`. In a second terminal, run these commands from `local_llm_playground/frontend2/`. The live build also reads the shared [prompt presets](../frontend/presets.json).
+Use Node.js 24 and pnpm 11.25.0 to change the frontend. Start the Python server from the repository root with `python local_llm_playground/main.py --no-browser`. In a second terminal, run these commands from `local_llm_playground/frontend/`. The live build also reads the shared [prompt presets](../frontendStandalone/presets.json).
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm run dev
 ```
 
-Open the Vite URL with the `/frontend2/` path. Vite proxies `/api`, `/classic` and `/assets` to the Python server at `127.0.0.1:8000`. To type-check and rebuild the production app, run the following commands.
+Open the Vite URL with the `/frontend/` path. Vite proxies `/api`, `/classic` and `/assets` to the Python server at `127.0.0.1:8000`. To type-check and rebuild the production app, run the following commands.
 
 ```powershell
 pnpm run check

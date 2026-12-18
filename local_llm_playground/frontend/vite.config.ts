@@ -22,7 +22,7 @@ export default defineConfig(({mode}) => ({
       handler: html => mode === 'demo' ? html.replace('/src/main.ts','/src/demo.ts') : html
     }
   }],
-  base: mode === 'demo' ? './' : '/frontend2/',
+  base: mode === 'demo' ? './' : '/frontend/',
   server: { proxy: {
     '/api': 'http://127.0.0.1:8000',
     '/classic': 'http://127.0.0.1:8000',

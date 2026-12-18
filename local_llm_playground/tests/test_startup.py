@@ -72,7 +72,7 @@ class RuntimeTests(StartupTests):
 class FrontendTests(StartupTests):
     def setUp(self):
         super().setUp()
-        self.source = self.root / "frontend2"
+        self.source = self.root / "frontend"
         self.source.mkdir()
         (self.source / "package.json").write_text('{"packageManager":"pnpm@9.8.7"}', encoding="utf-8")
         (self.source / "pnpm-lock.yaml").touch()
@@ -82,8 +82,8 @@ class FrontendTests(StartupTests):
     def write_bundle(self):
         self.assets.mkdir(parents=True, exist_ok=True)
         (self.assets.parent / "index.html").write_text(
-            '<script src="/frontend2/assets/index-ab_1.js"></script>'
-            '<link rel="stylesheet" href="/frontend2/assets/style-cd_2.css">', encoding="utf-8")
+            '<script src="/frontend/assets/index-ab_1.js"></script>'
+            '<link rel="stylesheet" href="/frontend/assets/style-cd_2.css">', encoding="utf-8")
         (self.assets / "index-ab_1.js").write_bytes(b"main()")
         (self.assets / "style-cd_2.css").write_bytes(b"body{}")
 

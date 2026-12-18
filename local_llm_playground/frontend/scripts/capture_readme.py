@@ -12,7 +12,7 @@ import tempfile
 from check_live import ROOT, button, expect, isolated_backend, serve, sync_playwright
 
 
-IMAGES = ROOT / "frontend2" / "docs" / "images"
+IMAGES = ROOT / "frontend" / "docs" / "images"
 MODEL = "Qwen3-1.7B-Q8_0.gguf"
 CHATS = [
     ("Comparing local models", "How can I compare two GGUF models on my laptop in 20 minutes?",
@@ -143,7 +143,7 @@ def capture(browser, base, index, name, *, mode="light", draft="", mobile=False,
         device_scale_factor=2 if mobile else 1.5,
     )
     try:
-        page.goto(f"{base}/frontend2/#abc-{index}")
+        page.goto(f"{base}/frontend/#abc-{index}")
         workspace = page.locator(".workspace")
         expect(button(page, "Continue")).to_be_enabled()
         if theme != "default":

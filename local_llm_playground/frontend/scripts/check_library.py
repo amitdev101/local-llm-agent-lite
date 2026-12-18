@@ -252,7 +252,7 @@ def run(browser, base, backend, chat, branch):
     page = context.new_page()
     page.set_default_timeout(10_000)
     page.on("pageerror", lambda error: errors.append(str(error)))
-    assert page.goto(base + "/frontend2/").ok
+    assert page.goto(base + "/frontend/").ok
     check_search(page, chat)
     check_bookmarks(page, backend)
     check_management(page, chat, branch)

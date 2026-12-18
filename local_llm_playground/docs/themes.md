@@ -12,19 +12,19 @@ Response actions and settings scope share that text map too: `regenerateBranch`,
 
 Drafts are independent of appearance. Each chat's exact unsent text is stored under `playground.draft.v1:<chatId>`; an unsent new chat uses `playground.draft.v1:new`. `playground.activeChat.v1` remembers which chat to restore after refresh. Saves are debounced while typing and flushed on chat navigation, page hide, and document hide. Browser storage failures keep drafts in memory for the open tab and show a persistent warning; override `draftUnavailable` to change that message. Deleting a chat removes its draft, and response actions preserve any separate text being composed.
 
-The implementation uses the existing HTML/chat controller, a small `frontend/theme.js`, and three independent JSON/CSS pairs. No frontend build step is required.
+The implementation uses the existing HTML/chat controller, a small `frontendStandalone/theme.js`, and three independent JSON/CSS pairs. No frontend build step is required.
 
-The Library, expanded editor, reading preferences, and token-usage dialog share `frontend/enhancements.js`. They use native dialogs, the existing palette, and the same theme text map. Built-in response profiles and starter prompts live in `frontend/presets.json`; custom library items stay in the browser. The [chat tools guide](usability.md#library-and-composing) explains their scope. Reading size/spacing preferences apply on top of the selected theme without changing its configuration.
+The Library, expanded editor, reading preferences, and token-usage dialog share `frontendStandalone/enhancements.js`. They use native dialogs, the existing palette, and the same theme text map. Built-in response profiles and starter prompts live in `frontendStandalone/presets.json`; custom library items stay in the browser. The [chat tools guide](usability.md#library-and-composing) explains their scope. Reading size/spacing preferences apply on top of the selected theme without changing its configuration.
 
 ## Where to edit
 
 | Family | Configuration | Structural CSS |
 | --- | --- | --- |
-| ChatGPT | `frontend/themes/chatgpt.json` | `frontend/themes/chatgpt.css` |
-| Claude | `frontend/themes/claude.json` | `frontend/themes/claude.css` |
-| GitHub Copilot | `frontend/themes/github-copilot.json` | `frontend/themes/github-copilot.css` |
+| ChatGPT | `frontendStandalone/themes/chatgpt.json` | `frontendStandalone/themes/chatgpt.css` |
+| Claude | `frontendStandalone/themes/claude.json` | `frontendStandalone/themes/claude.css` |
+| GitHub Copilot | `frontendStandalone/themes/github-copilot.json` | `frontendStandalone/themes/github-copilot.css` |
 
-Edit JSON for names, logos, icons, visible wording, fonts, dimensions, colors, and the supported placement choices. Edit the matching CSS for structural details beyond those choices. Shared components live in `frontend/styles.css`; keep unique layout rules in the family's CSS.
+Edit JSON for names, logos, icons, visible wording, fonts, dimensions, colors, and the supported placement choices. Edit the matching CSS for structural details beyond those choices. Shared components live in `frontendStandalone/styles.css`; keep unique layout rules in the family's CSS.
 
 Refresh the browser after saving config changes. JSON is fetched with `cache: "no-store"`; the Python server needs no restart. Valid configs stay in memory for instant switching. If a config is invalid, it is left out of the selector and an error identifies the file and field in Settings. Other themes remain usable; if none load, the default interface still works. A missing logo image uses the local fallback mark.
 
@@ -48,7 +48,7 @@ For example, change these fields in `claude.json`:
 }
 ```
 
-The app name fills `{appName}` in placeholders, labels, and assistant headings. `documentTitle` is optional and defaults to the app name. The theme's `displayName` is its name in the picker; it does not rename your app or model. Logos are decorative next to visible name text. Store SVG assets under `frontend/themes/assets/`; config paths must begin `/assets/themes/assets/` and cannot traverse directories or use remote URLs. The bundled marks are locally drawn theme-style graphics and can be replaced independently.
+The app name fills `{appName}` in placeholders, labels, and assistant headings. `documentTitle` is optional and defaults to the app name. The theme's `displayName` is its name in the picker; it does not rename your app or model. Logos are decorative next to visible name text. Store SVG assets under `frontendStandalone/themes/assets/`; config paths must begin `/assets/themes/assets/` and cannot traverse directories or use remote URLs. The bundled marks are locally drawn theme-style graphics and can be replaced independently.
 
 Optional `text` entries override a single default map at the top of `theme.js`. That map is the complete list of available keys, including settings labels, action names, status templates, navigation, and accessible tooltips. Example status overrides:
 

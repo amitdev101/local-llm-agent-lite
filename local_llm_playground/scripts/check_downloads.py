@@ -59,7 +59,7 @@ def main():
     args = parser.parse_args()
     fixture = RecoveryTests(); fixture.setUp()
     backend = fixture.backend; root = backend.ROOT; models = root / "models"; models.mkdir()
-    shutil.copytree(ROOT / "frontend", root / "frontend", dirs_exist_ok=True)
+    shutil.copytree(ROOT / "frontendStandalone", root / "frontendStandalone", dirs_exist_ok=True)
     (root / "model_catalog.json").write_text(json.dumps([{"name": "Example model", "repo_id": "preview/model", "description": "Isolated sample model data."}]), encoding="utf-8")
     installed = models / "test.gguf"; installed.write_bytes(b"GGUF" + bytes(12))
     backend.runtime.model_path = str(installed); backend.runtime.loaded_settings = {"model_path": str(installed), "context_size": 4096, "gpu_layers": 0, "threads": 4}

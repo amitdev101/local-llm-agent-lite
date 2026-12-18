@@ -18,7 +18,7 @@ from check_live import ROOT, isolated_backend, serve, sync_playwright
 
 CLIENTS = {
     "original": ("/classic/", "#prompt", "#chatList .chat-item", "#messages"),
-    "fieldwork": ("/frontend2/", "textarea[aria-label=Message]", ".history .item", ".transcript"),
+    "fieldwork": ("/frontend/", "textarea[aria-label=Message]", ".history .item", ".transcript"),
 }
 SEED = 617
 TURN_COUNT = 500

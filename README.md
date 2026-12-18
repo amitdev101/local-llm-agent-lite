@@ -13,7 +13,7 @@ From the repository root, run this with **64-bit Python 3.12**.
 python local_llm_playground/main.py
 ```
 
-Fieldwork (Frontend2) opens automatically at [127.0.0.1:8000](http://127.0.0.1:8000/). Its interface, fonts and JavaScript dependencies ship with the repository. You can skip Node.js, npm and the CLI installation below. If Python packages are missing, the first launch needs internet access to set up `local_llm_playground/.venv`. Later launches reuse it.
+Fieldwork opens automatically at [127.0.0.1:8000](http://127.0.0.1:8000/). Its interface, fonts and JavaScript dependencies ship with the repository. You can skip Node.js, npm and the CLI installation below. If Python packages are missing, the first launch needs internet access to set up `local_llm_playground/.venv`. Later launches reuse it.
 
 1. Put a compatible `.gguf` file in `models/` or open **Local models → Get models** to download one.
 2. Choose the model and click **Load**. Start with **0 GPU layers** for CPU inference.
@@ -22,13 +22,13 @@ Fieldwork (Frontend2) opens automatically at [127.0.0.1:8000](http://127.0.0.1:8
 [Compare all four themes](#fieldwork-themes) · [View mobile previews](#mobile-previews)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="local_llm_playground/frontend2/docs/images/fieldwork-code.png">
-  <img src="local_llm_playground/frontend2/docs/images/fieldwork-chat.png" alt="Fieldwork desktop chat with model selection, pinned conversations and a follow-up composer">
+  <source media="(prefers-color-scheme: dark)" srcset="local_llm_playground/frontend/docs/images/fieldwork-code.png">
+  <img src="local_llm_playground/frontend/docs/images/fieldwork-chat.png" alt="Fieldwork desktop chat with model selection, pinned conversations and a follow-up composer">
 </picture>
 
 Stream replies, queue follow-ups, attach documents, compare responses and search saved chats. **Tune response** adjusts instructions and sampling. **Context** shows how much of the model’s context window is in use.
 
-See the [playground guide](local_llm_playground/README.md) for setup details or the [Fieldwork guide](local_llm_playground/frontend2/README.md) for shortcuts, tools and customization. The [classic interface](http://127.0.0.1:8000/classic/) shares your models and saved chats. Run with `--classic` to open it directly.
+See the [playground guide](local_llm_playground/README.md) for setup details or the [Fieldwork guide](local_llm_playground/frontend/README.md) for shortcuts, tools and customization. The [classic interface](http://127.0.0.1:8000/classic/) shares your models and saved chats. Run with `--classic` to open it directly.
 
 ## Fieldwork themes
 
@@ -36,10 +36,10 @@ Open **Settings → Theme** to try a different look. Choose **Light**, **Dark** 
 
 | Theme | Light | Dark |
 | :--- | :---: | :---: |
-| **Default** | [![Default in light mode with a table comparing context sizes](local_llm_playground/frontend2/docs/images/themes/default-light.png)](local_llm_playground/frontend2/docs/images/themes/default-light.png) | [![Default in dark mode with a table comparing context sizes](local_llm_playground/frontend2/docs/images/themes/default-dark.png)](local_llm_playground/frontend2/docs/images/themes/default-dark.png) |
-| **ChatGPT** | [![ChatGPT in light mode with a three-shot photo challenge](local_llm_playground/frontend2/docs/images/themes/chatgpt-light.png)](local_llm_playground/frontend2/docs/images/themes/chatgpt-light.png) | [![ChatGPT in dark mode with a three-shot photo challenge](local_llm_playground/frontend2/docs/images/themes/chatgpt-dark.png)](local_llm_playground/frontend2/docs/images/themes/chatgpt-dark.png) |
-| **Claude** | [![Claude in light mode with a short story set at a railway station](local_llm_playground/frontend2/docs/images/themes/claude-light.png)](local_llm_playground/frontend2/docs/images/themes/claude-light.png) | [![Claude in dark mode with a short story set at a railway station](local_llm_playground/frontend2/docs/images/themes/claude-dark.png)](local_llm_playground/frontend2/docs/images/themes/claude-dark.png) |
-| **GitHub Copilot** | [![GitHub Copilot in light mode with a SQLite query in a code block](local_llm_playground/frontend2/docs/images/themes/github-copilot-light.png)](local_llm_playground/frontend2/docs/images/themes/github-copilot-light.png) | [![GitHub Copilot in dark mode with a SQLite query in a code block](local_llm_playground/frontend2/docs/images/themes/github-copilot-dark.png)](local_llm_playground/frontend2/docs/images/themes/github-copilot-dark.png) |
+| **Default** | [![Default in light mode with a table comparing context sizes](local_llm_playground/frontend/docs/images/themes/default-light.png)](local_llm_playground/frontend/docs/images/themes/default-light.png) | [![Default in dark mode with a table comparing context sizes](local_llm_playground/frontend/docs/images/themes/default-dark.png)](local_llm_playground/frontend/docs/images/themes/default-dark.png) |
+| **ChatGPT** | [![ChatGPT in light mode with a three-shot photo challenge](local_llm_playground/frontend/docs/images/themes/chatgpt-light.png)](local_llm_playground/frontend/docs/images/themes/chatgpt-light.png) | [![ChatGPT in dark mode with a three-shot photo challenge](local_llm_playground/frontend/docs/images/themes/chatgpt-dark.png)](local_llm_playground/frontend/docs/images/themes/chatgpt-dark.png) |
+| **Claude** | [![Claude in light mode with a short story set at a railway station](local_llm_playground/frontend/docs/images/themes/claude-light.png)](local_llm_playground/frontend/docs/images/themes/claude-light.png) | [![Claude in dark mode with a short story set at a railway station](local_llm_playground/frontend/docs/images/themes/claude-dark.png)](local_llm_playground/frontend/docs/images/themes/claude-dark.png) |
+| **GitHub Copilot** | [![GitHub Copilot in light mode with a SQLite query in a code block](local_llm_playground/frontend/docs/images/themes/github-copilot-light.png)](local_llm_playground/frontend/docs/images/themes/github-copilot-light.png) | [![GitHub Copilot in dark mode with a SQLite query in a code block](local_llm_playground/frontend/docs/images/themes/github-copilot-dark.png)](local_llm_playground/frontend/docs/images/themes/github-copilot-dark.png) |
 
 ### Mobile previews
 
@@ -51,10 +51,10 @@ Open **Settings → Theme** to try a different look. Choose **Light**, **Dark** 
     <th width="25%">GitHub Copilot</th>
   </tr>
   <tr>
-    <td><a href="local_llm_playground/frontend2/docs/images/fieldwork-mobile.png"><img src="local_llm_playground/frontend2/docs/images/fieldwork-mobile.png" alt="Default mobile chat in light mode explaining context windows"></a></td>
-    <td><a href="local_llm_playground/frontend2/docs/images/themes/chatgpt-mobile.png"><img src="local_llm_playground/frontend2/docs/images/themes/chatgpt-mobile.png" alt="ChatGPT mobile chat in dark mode explaining context windows"></a></td>
-    <td><a href="local_llm_playground/frontend2/docs/images/themes/claude-mobile.png"><img src="local_llm_playground/frontend2/docs/images/themes/claude-mobile.png" alt="Claude mobile chat in light mode explaining context windows"></a></td>
-    <td><a href="local_llm_playground/frontend2/docs/images/themes/github-copilot-mobile.png"><img src="local_llm_playground/frontend2/docs/images/themes/github-copilot-mobile.png" alt="GitHub Copilot mobile chat in dark mode explaining context windows"></a></td>
+    <td><a href="local_llm_playground/frontend/docs/images/fieldwork-mobile.png"><img src="local_llm_playground/frontend/docs/images/fieldwork-mobile.png" alt="Default mobile chat in light mode explaining context windows"></a></td>
+    <td><a href="local_llm_playground/frontend/docs/images/themes/chatgpt-mobile.png"><img src="local_llm_playground/frontend/docs/images/themes/chatgpt-mobile.png" alt="ChatGPT mobile chat in dark mode explaining context windows"></a></td>
+    <td><a href="local_llm_playground/frontend/docs/images/themes/claude-mobile.png"><img src="local_llm_playground/frontend/docs/images/themes/claude-mobile.png" alt="Claude mobile chat in light mode explaining context windows"></a></td>
+    <td><a href="local_llm_playground/frontend/docs/images/themes/github-copilot-mobile.png"><img src="local_llm_playground/frontend/docs/images/themes/github-copilot-mobile.png" alt="GitHub Copilot mobile chat in dark mode explaining context windows"></a></td>
   </tr>
 </table>
 
@@ -87,12 +87,15 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-On Windows x64, this installs the bundled CPU wheel for `llama-cpp-python`.
-It supports LFM3 GGUF models and requires no C++ compiler. See the
-[wheel sources and build instructions](vendor/llama-cpp-python/README.md).
+On Windows x64, if pip tries to compile `llama-cpp-python`, you can try the
+CPU wheel index listed at the top of [requirements.txt](requirements.txt).
+This command prefers a prebuilt package when one is available for your Python version.
 
-If you use uv, run these commands from the repository root. The same
-requirements file selects the bundled wheel.
+```powershell
+python -m pip install --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r requirements.txt
+```
+
+If you use uv, run these commands from the repository root.
 
 ```powershell
 uv venv --python 3.12
@@ -308,6 +311,9 @@ values afterward in Settings.
   - 🎨 **Four themes.** Choose Default, ChatGPT, Claude or GitHub Copilot in
     light, dark or system mode. Customize accents, typography and reading width.
     [Compare desktop and mobile screenshots](#fieldwork-themes).
+  - 🧠 **LFM3 model selection.** Find Liquid AI’s LFM3 1.7B in **Local models → Get models**.
+    The playground recognizes [these GGUF filenames](local_llm_playground/model_capabilities.json)
+    for Thinking controls. Loading the model requires a compatible `llama-cpp-python` build.
   - 🔀 **Side-by-side answers.** Run the same prompt with another local model
     or different settings and compare both responses without losing the original.
   - 🔖 **Find and reuse your work.** Filter chat history by date or model,
