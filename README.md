@@ -87,6 +87,18 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
+On Windows x64, this installs the bundled CPU wheel for `llama-cpp-python`.
+It supports LFM3 GGUF models and requires no C++ compiler. See the
+[wheel sources and build instructions](vendor/llama-cpp-python/README.md).
+
+If you use uv, run these commands from the repository root. The same
+requirements file selects the bundled wheel.
+
+```powershell
+uv venv --python 3.12
+uv pip install -r requirements.txt
+```
+
 ## ⚡ Quickstart
 
 1. 📦 Place a Qwen Coder `.gguf` model in the `models` folder.

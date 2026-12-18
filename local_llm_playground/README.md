@@ -42,6 +42,8 @@ Wait for the browser to open. You can also visit [Fieldwork](http://127.0.0.1:80
 
 The following controls and screenshots describe the original interface at [`/classic/`](http://127.0.0.1:8000/classic/). For the default interface, follow the [Fieldwork guide](frontend2/README.md).
 
+The workspace shell uses React and is built with Vite. FastAPI serves the checked-in browser assets, so the Python command above starts the app. See the [React frontend README](frontendReact/README.md) for the source layout and build command.
+
 ## Get models
 
 Browse an editable catalog or a public Hugging Face repository directly in Settings. Review GGUF file sizes, choose a filename, and download with progress, Pause, Resume, and Cancel. Downloads continue when the panel closes; interrupted downloads can resume after a server restart. Existing files are preserved, and completed files need an explicit **Load model** action.
@@ -50,9 +52,9 @@ Supports public repositories without sign-in and complete single-file GGUF model
 
 ## 🎨 Themes and screenshots
 
-Open **Settings → Appearance** to choose **ChatGPT**, **Claude**, or **GitHub Copilot**, in **Light** or **Dark**. Each family has its own layout, typography, navigation, composer, and button styling, with Local LLM Playground branding. Switching preserves drafts, response preferences, and an ongoing response. Appearance stays in this browser.
+Open **Settings → Appearance** to choose **Playground**, **ChatGPT**, **Claude**, or **GitHub Copilot**, in **Light**, **Dark**, or **Follow system**. New browser profiles open with Playground and follow the system color mode. Switching preserves drafts, response preferences, and an ongoing response. Appearance stays in this browser.
 
-These Playwright captures show grouped **Options**, visible **Thinking**, model readiness, and collapsed response details. Conversations and metrics are deterministic sample data.
+These Playwright captures show the three alternate themes. Conversations and metrics are deterministic sample data.
 
 | Theme | Light | Dark |
 | --- | --- | --- |

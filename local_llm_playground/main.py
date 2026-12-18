@@ -72,7 +72,8 @@ def main() -> None:
 
     path = "/classic/" if args.classic else "/frontend2/" if ensure_frontend(ROOT) else "/"
     url = f"http://127.0.0.1:{args.port}{path}"
-    clear_stale_server(args.port)
+    if os.name == "nt":
+        clear_stale_server(args.port)
     server = uvicorn.Server(uvicorn.Config("backend:app", host="127.0.0.1", port=args.port, log_level="warning"))
     stopped = threading.Event()
 
