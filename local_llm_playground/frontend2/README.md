@@ -21,7 +21,7 @@ The launcher reuses a working Python environment. If dependencies are missing, i
 
 The two clients use the same server, saved chats, model and load settings. Opening Fieldwork automatically loads a saved model if it is still available and the server allows it. Manual unload suppresses this until the server restarts. One generation can run at a time. Stop checks the active chat first, but the backend stop endpoint is global.
 
-Use Ctrl/Cmd+K to find chats by title. Pin a chat in its header. **Settings** switches between Default, ChatGPT, Claude and GitHub Copilot. Drafts, appearance and per-chat response edits stay in this browser. Queues survive a refresh within the same tab. The server stores submitted messages. Fieldwork asks before repeating a saved web search on Retry or Resume.
+Use Ctrl/Cmd+K to find chats by title. Pin a chat in its header. [Compare all four themes](../../README.md#fieldwork-themes) or open **Settings** to switch between Default, ChatGPT, Claude and GitHub Copilot. Drafts, appearance and per-chat response edits stay in this browser. Queues survive a refresh within the same tab. The server stores submitted messages. Fieldwork asks before repeating a saved web search on Retry or Resume.
 
 ## Work with models, files and saved chats
 
@@ -129,7 +129,7 @@ For the separate simulated app use `pnpm run dev:demo` or `pnpm run build:demo`.
 
 ### Refresh the README screenshots
 
-After building, run the [capture script](./scripts/capture_readme.py) from this folder with the repository Python environment, Playwright and Edge on Windows. It writes the light, dark and mobile examples to `docs/images/` using temporary sample conversations and a simulated model.
+After building, run the [capture script](./scripts/capture_readme.py) from this folder with the repository Python environment, Playwright and Edge on Windows. It captures all four themes in light and dark mode plus mobile views using temporary sample conversations and a simulated model. The [gallery](../../README.md#fieldwork-themes) uses images from `docs/images/`. Add `--themes-only` to refresh just the files in `docs/images/themes/`.
 
 ```powershell
 & '..\..\.venv\Scripts\python.exe' -B scripts/capture_readme.py

@@ -22,7 +22,7 @@ Wait for the browser to open. You can also visit [Fieldwork](http://127.0.0.1:80
 | --- | --- |
 | <img src="frontend2/docs/images/fieldwork-code.png" alt="Dark chat with a Python code example" width="620"> | <img src="frontend2/docs/images/fieldwork-mobile.png" alt="Mobile chat about context windows" width="210"> |
 
-*The screenshots use sample conversations and illustrative metrics.* See the [Fieldwork guide](frontend2/README.md) for keyboard shortcuts, response settings, attachments, model comparisons, search and workspace tools.
+*The screenshots use sample conversations and illustrative metrics.* [Compare all four themes in light, dark and mobile views](../README.md#fieldwork-themes). See the [Fieldwork guide](frontend2/README.md) for keyboard shortcuts, response settings, attachments, model comparisons, search and workspace tools.
 
 ## What the launcher sets up
 
