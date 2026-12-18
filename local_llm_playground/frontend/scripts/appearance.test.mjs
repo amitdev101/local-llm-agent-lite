@@ -39,6 +39,37 @@ test('round trip all presets and deep-copy draft values',()=>{
   }
 })
 
+test('older v1 files and local settings default only syntax highlighting to on',t=>{
+  const data = storage(t)
+  const {syntaxHighlighting,...previous} = {...defaults(),theme:'claude',...preset('Workbench'),shortcuts:['plan']}
+  assert.equal(syntaxHighlighting,true)
+  const expected = {...previous,syntaxHighlighting:true}
+  const json = JSON.stringify(previous)
+  data.set(key,json)
+  assert.deepEqual(parseAppearance(json),expected)
+  assert.deepEqual(restore(),{prefs:expected,warning:''})
+  assert.equal(data.get(key),json)
+  assert.throws(()=>parseAppearance(JSON.stringify({...previous,extra:true})),/unknown field/)
+  assert.throws(()=>parseAppearance(JSON.stringify({...previous,metrics:undefined})),/missing required fields/)
+})
+
+test('disabling syntax highlighting survives local storage, file and backup round trips',t=>{
+  storage(t)
+  const prefs = {...defaults(),syntaxHighlighting:false}
+  assert.equal(persist(prefs),true)
+  assert.deepEqual(restore(),{prefs,warning:''})
+  const file = exportAppearance(prefs)
+  assert.deepEqual(parseAppearance(file),prefs)
+  const backup = {frontend2Appearance:JSON.parse(file)}
+  assert.equal(backup.frontend2Appearance.syntaxHighlighting,false)
+  assert.deepEqual(parseAppearance(JSON.stringify(backup.frontend2Appearance)),prefs)
+  for (const syntaxHighlighting of [null,0,1,'false',[],{}]) {
+    const invalid = {...prefs,syntaxHighlighting}
+    assert.throws(()=>parseAppearance(JSON.stringify(invalid)),/Syntax highlighting/)
+    assert.throws(()=>exportAppearance(invalid),/Syntax highlighting/)
+  }
+})
+
 test('all swatches meet contrast requirements, including custom pairs in both modes',()=>{
   for (const [id,theme] of Object.entries(themes)) {
     for (const [,light,dark] of theme.colors) assert.equal(checkAccent(id,{light,dark}),'')

@@ -54,6 +54,10 @@ def check_mount(client, root):
     assert client.get("/frontend2/").raise_for_status().content == index.content
     assets = re.findall(r'(?:src|href)="(/frontend/assets/[^"]+)"', index.text)
     assert any(url.endswith(".js") for url in assets) and any(url.endswith(".css") for url in assets)
+    # Vite references the lazily loaded highlighter from JavaScript, outside the HTML.
+    workers = list((dist / "assets").glob("highlight.worker-*.js"))
+    assert len(workers) == 1
+    assets.append("/frontend/assets/" + workers[0].name)
     for url in [*assets, "/frontend/licenses.txt"]:
         response = client.get(url).raise_for_status()
         assert response.content == (dist / url.removeprefix("/frontend/")).read_bytes(), url

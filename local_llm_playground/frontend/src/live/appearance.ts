@@ -18,6 +18,7 @@ export type Appearance = Prefs & {
   history:'open'|'collapsed'
   review:'auto'|'sheet'
   metrics:boolean
+  syntaxHighlighting:boolean
   collapseReads:boolean
   shortcuts:(typeof shortcuts[number])[]
 }
@@ -33,7 +34,7 @@ export function preset(layout:Prefs['preset']) {
 
 export function defaults():Appearance {
   return {...base(),...preset('Balanced'),version:1,custom:{},corners:'theme',
-    history:'open',review:'auto',collapseReads:true,shortcuts:[]}
+    history:'open',review:'auto',syntaxHighlighting:true,collapseReads:true,shortcuts:[]}
 }
 
 export function copyPrefs(p:Appearance):Appearance {
@@ -133,6 +134,7 @@ function validate(input:unknown):Appearance {
     history:choice(raw.history,['open','collapsed'],'history panel'),
     review:choice(raw.review,['auto','sheet'],'review panel'),
     metrics:flag(raw.metrics,'Metrics'), collapseReads:flag(raw.collapseReads,'Collapse reads'),
+    syntaxHighlighting:flag(raw.syntaxHighlighting,'Syntax highlighting'),
     shortcuts:raw.shortcuts.map(value=>choice(value,shortcuts,'shortcut'))
   }
 }
@@ -143,7 +145,13 @@ function decode(json:string):unknown {
   try { return JSON.parse(json) } catch { throw new Error('The appearance file is not valid JSON.') }
 }
 
-export function parseAppearance(json:string) { return validate(decode(json)) }
+export function parseAppearance(json:string) {
+  const input=decode(json)
+  // Earlier v1 files lack this one setting. Explicit values still go through flag().
+  if (input && typeof input==='object' && !Array.isArray(input) && !Object.hasOwn(input,'syntaxHighlighting'))
+    return validate({...input,syntaxHighlighting:defaults().syntaxHighlighting})
+  return validate(input)
+}
 export function exportAppearance(p:Appearance) { return JSON.stringify(validate(p),null,2) }
 
 export function persist(p:Appearance) {

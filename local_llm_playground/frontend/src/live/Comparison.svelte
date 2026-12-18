@@ -12,7 +12,8 @@
   } from './compare'
 
   const titles = {compare:'Compare answers', alternative:'Run alternative', edit:'Edit prompt', regenerate:'Regenerate'}
-  let {chatId,messageId,models,values,mode,disabled,branch,close,openChat}:{
+  let {chatId,messageId,models,values,mode,disabled,branch,close,openChat,syntaxHighlighting}:{
+    syntaxHighlighting:boolean
     chatId:string; messageId:string; models:ModelsState; values:ResponseSettings
     mode:keyof typeof titles; disabled:boolean; branch:(choice:BranchChoice)=>void
     close:()=>void; openChat:(id:string)=>void
@@ -154,7 +155,7 @@
     {/if}
     <div class="body">
       {#if text.trim()}
-        <Answer content={text} streaming={false} {copy}/>
+        <Answer content={text} streaming={false} {copy} {syntaxHighlighting}/>
       {:else}<p>No answer text was saved outside reasoning.</p>{/if}
     </div>
   </article>

@@ -53,7 +53,15 @@ Queued searches keep their original query through prompt edits and reloads. Edit
 
 Long chats open at the latest 40 messages. **Show earlier messages** adds a page above your reading position. Use **Search chats** or **Bookmarks** to jump to an older result. Search returns up to three matching messages per chat and 60 results overall. From an older result, choose **Show newer messages** to read forward or **Jump to latest** to return to the end. The model context preview and Markdown export still use the saved conversation. Browser Find only sees messages currently displayed.
 
-Tab past the appearance button to reach **Skip to message**. Press Enter to focus the composer or Tab again to scroll the transcript with the keyboard. Wide tables and code have their own keyboard scroll regions. You can copy formatted code blocks in Fieldwork. For syntax highlighting, use the [classic playground](http://127.0.0.1:8000/classic/). In the composer, use the arrow keys to choose a slash command and Escape to keep the text. On narrow screens, **Manage chat** also includes Pin and Unpin.
+Tab past the appearance button to reach **Skip to message**. Press Enter to focus the composer or Tab again to scroll the transcript with the keyboard. Wide tables and code have their own keyboard scroll regions. In the composer, use the arrow keys to choose a slash command and Escape to keep the text. On narrow screens, **Manage chat** also includes Pin and Unpin.
+
+## Syntax highlighting
+
+Ask your model to put code in a Markdown block with a language label such as `python`, `ts` or `sql`. After the reply finishes, Fieldwork highlights the code locally in chat, saved replies and **Compare answers**. **Copy** in the block header copies just the code, including tabs and blank lines. The colors follow your theme in light and dark mode.
+
+Highlighting is on by default. Open **Settings → Layout → Syntax highlighting** to preview a change, then choose **Apply** to save it. The [supported languages and aliases](./code-highlighting-plan.md#engine-decision) are bundled with Fieldwork. There is nothing extra to install. Unlabeled, unsupported, unfinished and very large blocks stay plain and copyable.
+
+See the [Python example in Default](./docs/images/fieldwork-code.png) and the SQLite example in GitHub Copilot [light](./docs/images/themes/github-copilot-light.png) and [dark](./docs/images/themes/github-copilot-dark.png).
 
 ## Customize Fieldwork
 
@@ -131,7 +139,7 @@ For the separate simulated app use `pnpm run dev:demo` or `pnpm run build:demo`.
 
 ### Refresh the README screenshots
 
-After building, run the [capture script](./scripts/capture_readme.py) from this folder with the repository Python environment, Playwright and Edge on Windows. It captures all four themes in light and dark mode plus mobile views using temporary sample conversations and a simulated model. The [gallery](../../README.md#fieldwork-themes) uses images from `docs/images/`. Add `--themes-only` to refresh just the files in `docs/images/themes/`.
+After building, run the [capture script](./scripts/capture_readme.py) from this folder with the repository Python environment, Playwright and Edge on Windows. It captures all four themes in light and dark mode plus mobile views using temporary sample conversations and a simulated model. The [gallery](../../README.md#fieldwork-themes) uses images from `docs/images/`. Add `--themes-only` for the theme gallery or `--code-only` for the three code examples.
 
 ```powershell
 & '..\..\.venv\Scripts\python.exe' -B scripts/capture_readme.py
@@ -152,10 +160,10 @@ The [Stage 6 review](./adoption.md) describes the performance fixtures, known li
 
 The benchmark writes `test-results/performance.json`. Use `--quick --client fieldwork` for a single-client diagnostic with one cold start.
 
-The stream and answer tests use Node 24 and the installed frontend dependencies.
+The stream, highlighting and appearance tests use Node 24 and the installed frontend dependencies.
 
 ```powershell
-node --experimental-transform-types --test scripts/live_stream.test.mjs scripts/appearance.test.mjs
+node --experimental-transform-types --test scripts/live_stream.test.mjs scripts/highlighting.test.mjs scripts/appearance.test.mjs
 ```
 
 From this folder, use the repository environment with Playwright and Edge. The first command exercises FastAPI with deterministic inference. The second uses a temporary copy of a real model and needs enough free disk space for it. Substitute an installed filename as needed.
@@ -176,10 +184,11 @@ The feature checks below use disposable chat data, simulated inference and local
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_library.py
 ```
 
-Use the appearance test to check the four sections at desktop and mobile sizes, change layout during a reply and exercise imports, exports and browser storage recovery.
+Use the appearance test to check the four sections at desktop and mobile sizes, change layout during a reply and exercise imports, exports and browser storage recovery. The highlighting test covers copying, selection, theme contrast, comparison panes, stopped replies and worker failures.
 
 ```powershell
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_appearance.py --screenshots
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_highlighting.py
 ```
 
 The coding checks use a disposable Python project. The deterministic run exercises workspace permissions, planning, approvals, conflict handling, undo, branch recovery and mobile review. The optional model run asks one read-only question and reports the observed call and answer.

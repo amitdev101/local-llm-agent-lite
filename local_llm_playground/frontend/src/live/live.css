@@ -1,4 +1,37 @@
 /* Live chat shares the demo's shell, appearance settings and theme tokens. */
+/* Code uses the sidebar surface. Keep its palette independent of custom accents. */
+.live[data-theme=default] {
+  --syntax-keyword:#00614e; --syntax-string:#884314; --syntax-symbol:#22569b;
+  --syntax-literal:#853984; --syntax-comment:#536761;
+}
+.live[data-theme=default][data-mode=dark] {
+  --syntax-keyword:#81e5c4; --syntax-string:#f7c183; --syntax-symbol:#93caff;
+  --syntax-literal:#edacf4; --syntax-comment:#a2b9ac;
+}
+.live[data-theme=chatgpt] {
+  --syntax-keyword:#7732a9; --syntax-string:#026858; --syntax-symbol:#164cb2;
+  --syntax-literal:#ad3818; --syntax-comment:#576470;
+}
+.live[data-theme=chatgpt][data-mode=dark] {
+  --syntax-keyword:#d3adff; --syntax-string:#72e0b0; --syntax-symbol:#84c2ff;
+  --syntax-literal:#ffa884; --syntax-comment:#a2acb6;
+}
+.live[data-theme=claude] {
+  --syntax-keyword:#9a361e; --syntax-string:#4a600c; --syntax-symbol:#594298;
+  --syntax-literal:#914166; --syntax-comment:#645f56;
+}
+.live[data-theme=claude][data-mode=dark] {
+  --syntax-keyword:#ffae8b; --syntax-string:#c3db8b; --syntax-symbol:#c0baff;
+  --syntax-literal:#f3a6c1; --syntax-comment:#bcb4a6;
+}
+.live[data-theme=github-copilot] {
+  --syntax-keyword:#bc1936; --syntax-string:#064984; --syntax-symbol:#6537b6;
+  --syntax-literal:#005cac; --syntax-comment:#57606a;
+}
+.live[data-theme=github-copilot][data-mode=dark] {
+  --syntax-keyword:#ff7b72; --syntax-string:#a5d6ff; --syntax-symbol:#d2a8ff;
+  --syntax-literal:#79c0ff; --syntax-comment:#98a4b1;
+}
 .live .original,.live .status,.live .working,.live .actions,.live .banner {
   display:flex; align-items:center; gap:8px; font-size:14px
 }

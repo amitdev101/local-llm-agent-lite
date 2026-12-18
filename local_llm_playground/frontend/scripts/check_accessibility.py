@@ -19,7 +19,7 @@ def seed(backend, base):
         "content": (
             "Follow the ridge to the next sign.\n\n" * 30
             + f"[Read the map]({base}/)\n\n"
-            + "```text\n" + "direction " * 40 + "\n```\n\n"
+            + '```python\nroute = "' + "direction " * 40 + '"\n```\n\n'
             + "| A | B | C | D | E | F | G | H |\n"
             + "|---|---|---|---|---|---|---|---|\n"
             + "| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |"
@@ -85,10 +85,17 @@ def check_transcript(page):
     page.keyboard.press("Tab")
     focused(conversation)
     assert conversation.evaluate("el => el.scrollHeight > el.clientHeight")
+    # On touch viewports scrollTop can reach zero one frame before the Home
+    # animation finishes. Edge ignores End if the previous scroll is still active.
+    conversation.evaluate("""el => {
+        window.homeFinished = el.scrollTop === 0
+        el.addEventListener('scrollend', () => { window.homeFinished = el.scrollTop === 0 }, {once: true})
+    }""")
     page.keyboard.press("Home")
-    page.wait_for_function("document.querySelector('.transcript').scrollTop === 0")
+    page.wait_for_function("window.homeFinished && document.querySelector('.transcript').scrollTop === 0")
     page.keyboard.press("End")
     page.wait_for_function("document.querySelector('.transcript').scrollTop > 0")
+    expect(conversation.locator('pre code [data-syntax="string"]')).to_be_attached()
     for name in ("Code", "Table"):
         region = conversation.get_by_role("region", name=name, exact=True)
         assert region.evaluate("el => el.tabIndex === 0 && el.scrollWidth > el.clientWidth"), name

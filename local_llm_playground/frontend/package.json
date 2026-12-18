@@ -16,11 +16,13 @@
     "@lucide/svelte": "1.91.0",
     "bits-ui": "2.24.1",
     "marked": "18.4.1",
+    "prismjs": "1.30.0",
     "svelte": "5.60.2"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@types/node": "24.19.5",
+    "@types/prismjs": "1.26.5",
     "svelte-check": "4.8.0",
     "typescript": "6.0.3",
     "vite": "8.4.2"

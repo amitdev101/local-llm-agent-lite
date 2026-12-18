@@ -1,10 +1,12 @@
 <script lang="ts">
   import { ChevronRight, Copy, Ellipsis } from '@lucide/svelte'
   import type { MarkedToken, Token } from 'marked'
-  import { markdownTokens, responseDetails, splitThinking, webLink } from './answer'
+  import { isClosedFence, markdownTokens, responseDetails, splitThinking, webLink } from './answer'
+  import CodeBlock from './CodeBlock.svelte'
 
-  let { content, streaming, metrics, copy, actions }: {
+  let { content, streaming, metrics, copy, actions, syntaxHighlighting }: {
     content: string
+    syntaxHighlighting: boolean
     streaming: boolean
     metrics?: Record<string, unknown> | null
     copy: (text: string) => void
@@ -60,16 +62,10 @@
         </table>
       </div>
     {:else if token.type === 'code'}
-      <div class="fence">
-        <div class="language">
-          <span>{token.lang?.split(/\s+/)[0] || 'Code'}</span>
-          <button type="button" class="row" aria-label="Copy code" onclick={() => copy(token.text)}>
-            <Copy size={15}/> Copy
-          </button>
-        </div>
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (allow keyboard scrolling of long lines) -->
-        <pre role="region" aria-label="Code" tabindex="0"><code>{token.text}</code></pre>
-      </div>
+      {#key token.raw}
+        <CodeBlock source={token.text} language={token.lang ?? ''} {copy}
+          enabled={syntaxHighlighting && isClosedFence(token.raw)}/>
+      {/key}
     {:else if token.type === 'codespan'}
       <code class="inline">{token.text}</code>
     {:else if token.type === 'strong'}
@@ -153,7 +149,7 @@
 {/if}
 
 <style>
-  .reasoning, .metrics, .language {font-size:14px;color:var(--muted)}
+  .reasoning, .metrics {font-size:14px;color:var(--muted)}
   .reasoning {margin-bottom:8px}
   summary {cursor:pointer;display:flex;align-items:center;gap:5px;width:fit-content;min-height:32px}
   summary::-webkit-details-marker {display:none}
@@ -161,7 +157,7 @@
   .reasoning[open] summary :global(svg), button[aria-expanded=true] :global(svg) {transform:rotate(90deg)}
   .trace {white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid var(--line);padding-left:14px;margin:4px 0 14px 7px;line-height:1.6}
   .markdown {white-space:normal}
-  .markdown :global(:is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6)), .table-scroll, .fence {margin:0 0 .8em}
+  .markdown :global(:is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6)), .table-scroll {margin:0 0 .8em}
   .markdown :global(:last-child) {margin-bottom:0}
   .heading {font-size:1.08em;font-weight:650;line-height:1.35}
   .markdown :global(h1) {font-size:1.4em}
@@ -178,11 +174,6 @@
   th {background:var(--side);font-weight:600}
   code {font-family:var(--mono)}
   .inline {font-size:.88em;background:var(--side);padding:2px 5px;border-radius:5px}
-  .fence {background:var(--side);border:1px solid var(--line);border-radius:var(--radius)}
-  .language {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 5px 2px 14px;
-    font-family:'Source Sans',system-ui,sans-serif;border-bottom:1px solid var(--line)}
-  .language button {flex-shrink:0;gap:6px}
-  .fence pre {margin:0;border:none;background:none;overflow-wrap:normal;white-space:pre}
   .tools {flex-wrap:wrap}
   .speed, .metrics {font-variant-numeric:tabular-nums}
   .speed {display:none;margin-left:6px}
@@ -192,6 +183,6 @@
   dd {margin:2px 0 0;color:var(--text);font-weight:550}
   .metrics p {margin-top:12px}
   @media (pointer:coarse) {
-    summary, .tools .row, .language button {min-height:44px}
+    summary, .tools .row {min-height:44px}
   }
 </style>

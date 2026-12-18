@@ -5,6 +5,7 @@
     Palette, Type, PanelLeft, ArrowLeftRight, SwatchBook, ChevronRight
   } from '@lucide/svelte'
   import Mark from '../Mark.svelte'
+  import CodeBlock from './CodeBlock.svelte'
   import { themes, themeIds, layouts, type Theme } from '../preferences'
   import { defaults, preset, checkAccent, parseAppearance, exportAppearance, legacyAppearance,
     MAX_BYTES, type Appearance } from './appearance'
@@ -112,11 +113,18 @@
 <div class="options-pane" bind:this={pane}>
   {#if section==='Theme' || section==='Layout'}
     <div class="preview" aria-label="Appearance preview" role="group">
-      <div class="question">How do I start?</div>
+      <div class="question">{section==='Layout'?'How do I set a fixed count?':'How do I start?'}</div>
       <div class="reply">
         <Mark theme={prefs.theme} size={21}/>
-        <p>Run <code>pnpm dev</code> to start the local server.</p>
+        {#if section==='Layout'}
+          <p>Use <code>const</code> in JavaScript.</p>
+        {:else}
+          <p>Run <code>pnpm dev</code> to start the local server.</p>
+        {/if}
       </div>
+      {#if section==='Layout'}
+        <CodeBlock source={'const count = 42'} language="javascript" enabled={prefs.syntaxHighlighting} />
+      {/if}
       <div class="mock-input"><span>Ask a follow-up…</span><i><ArrowUp size={17}/></i></div>
     </div>
   {/if}
@@ -178,6 +186,7 @@
       {/if}
     </fieldset>
   {:else if section==='Layout'}
+    <label class="toggle">Syntax highlighting<input type="checkbox" bind:checked={prefs.syntaxHighlighting}/></label>
     <fieldset>
       <legend>Layout preset {#if edited}<span>Customized</span>{/if}</legend>
       <div class="segments">
@@ -282,7 +291,7 @@
   .sections button[aria-pressed=true],.pin-grid button[aria-pressed=true] {color:var(--text);background:var(--tint);font-weight:630}
   .sections button[aria-pressed=true] :global(svg),.pin-grid button[aria-pressed=true] :global(svg) {color:var(--accent)}
   .options-pane {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:18px var(--panel-pad) 26px}
-  .preview {padding:15px;display:grid;gap:12px;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);font:var(--font-size)/var(--leading) var(--reading-face)}
+  .preview {padding:15px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);font:var(--font-size)/var(--leading) var(--reading-face)}
   .question {justify-self:end;padding:4px 13px;background:var(--bubble,var(--tint));border-radius:var(--radius)}
   .reply {align-items:baseline;gap:10px;color:var(--accent)}
   .reply :global(svg) {align-self:flex-start;margin-top:3px}

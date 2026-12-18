@@ -165,6 +165,8 @@ def capture(browser, base, index, name, *, mode="light", draft="", mobile=False,
         page.evaluate("document.fonts.ready")
         expect(page.locator(".toast")).to_be_empty()
         expect(page.locator("main h1")).to_have_text(CHATS[index][0])
+        if "```" in CHATS[index][2]:
+            expect(page.locator(".fence pre code [data-syntax]").first).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         expect(page.locator(".transcript .bubble")).to_be_in_viewport(ratio=1)
         expect(button(page, "Continue")).to_be_in_viewport(ratio=1)
@@ -177,7 +179,9 @@ def capture(browser, base, index, name, *, mode="light", draft="", mobile=False,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--themes-only", action="store_true", help="refresh just the theme gallery")
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--themes-only", action="store_true", help="refresh just the theme gallery")
+    subset.add_argument("--code-only", action="store_true", help="refresh the Python and SQL examples")
     args = parser.parse_args()
     IMAGES.mkdir(parents=True, exist_ok=True)
     (IMAGES / "themes").mkdir(exist_ok=True)
@@ -187,15 +191,18 @@ def main():
         with serve(backend) as base, sync_playwright() as pw:
             browser = pw.chromium.launch(channel="msedge" if os.name == "nt" else None, headless=True)
             try:
-                if not args.themes_only:
+                if not args.themes_only and not args.code_only:
                     capture(browser, base, 0, "fieldwork-chat", draft="Turn this into a scorecard I can reuse.")
-                    capture(browser, base, 1, "fieldwork-code", mode="dark")
                     capture(browser, base, 2, "fieldwork-mobile", mobile=True)
+                if not args.themes_only:
+                    capture(browser, base, 1, "fieldwork-code", mode="dark")
                 for key, (_, title, draft, mobile_mode) in THEMES.items():
                     index = next(i for i, chat in enumerate(CHATS) if chat[0] == title)
+                    if args.code_only and "```" not in CHATS[index][2]:
+                        continue
                     for mode in ("light", "dark"):
                         capture(browser, base, index, f"themes/{key}-{mode}", theme=key, mode=mode, draft=draft)
-                    if key != "default":  # The existing mobile example shows Default in light mode.
+                    if not args.code_only and key != "default":  # Default already has a mobile example.
                         capture(browser, base, 2, f"themes/{key}-mobile", theme=key, mobile=True, mode=mobile_mode)
             finally:
                 browser.close()

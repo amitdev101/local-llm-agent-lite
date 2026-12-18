@@ -1,8 +1,8 @@
 # Fieldwork · A quiet workspace for local models
 
-**Revision 10 · Fieldwork is the default browser client**
+**Revision 11 · Fieldwork is the default browser client**
 
-**Next project** — [Bring the single-model coding agent into Fieldwork](./agent-plan.md). The plan below records the original chat, workspace tools and rollout decisions for stages 1–6.
+Fieldwork now supports [local syntax highlighting](./code-highlighting-plan.md) in completed replies, chat history and answer comparisons. The next project is [bringing the single-model coding agent into Fieldwork](./agent-plan.md). The plan below records the original chat, workspace tools and rollout decisions for stages 1–6.
 
 The [live app](./README.md) is now the default at [`/`](http://127.0.0.1:8000/) and [`/frontend/`](http://127.0.0.1:8000/frontend/). Running `python local_llm_playground/main.py` opens `/frontend/`. The existing `--frontend2` flag remains compatible. Use `--classic` to open the original playground at [`/classic/`](http://127.0.0.1:8000/classic/). Both clients share the same FastAPI server and saved conversations.
 

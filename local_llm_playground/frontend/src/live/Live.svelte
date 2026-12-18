@@ -650,6 +650,7 @@
                 {/if}
                 {#if m.content || m.status!=='streaming'}
                   <Answer content={m.content} streaming={m.status==='streaming'} metrics={m.metrics} {copy}
+                    syntaxHighlighting={prefs.syntaxHighlighting}
                     actions={m.status==='complete'?()=>answerActions(m.id):undefined}/>
                 {/if}
                 {#if m.status==='interrupted' || m.status==='error'}
@@ -841,6 +842,7 @@
         <Dialog.Title class="sr-only">Answer comparison and alternatives</Dialog.Title>
         {#key active.id+':'+selectedAnswer+':'+mode}
           <Comparison chatId={active.id} messageId={selectedAnswer} {mode} {models} values={active.options}
+            syntaxHighlighting={prefs.syntaxHighlighting}
             disabled={branchDisabled} {branch} close={dismiss} openChat={select}/>
         {/key}
       {:else}
