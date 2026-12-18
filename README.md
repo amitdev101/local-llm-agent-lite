@@ -1,6 +1,6 @@
 # 🤖 MyLLM
 
-**Version 0.1.10**
+**Version 0.2.0**
 
 A fast, private coding agent optimized for running Qwen Coder GGUF models locally
 on Windows.
@@ -288,6 +288,21 @@ values afterward in Settings.
 
 ## 🕵️ Journey — clues newest first
 
+- **0.2.0 · Fieldwork Becomes the Default Playground**
+
+  - 🚀 **One-command setup.** Run `python local_llm_playground/main.py` to open
+    Fieldwork. The browser app ships prebuilt, and the launcher installs missing
+    Python dependencies in a private environment. No Node.js setup is required.
+  - 🎨 **Four themes.** Choose Default, ChatGPT, Claude or GitHub Copilot in
+    light, dark or system mode. Customize accents, typography and reading width.
+    [Compare desktop and mobile screenshots](#fieldwork-themes).
+  - 🔀 **Side-by-side answers.** Run the same prompt with another local model
+    or different settings and compare both responses without losing the original.
+  - 🔖 **Find and reuse your work.** Filter chat history by date or model,
+    bookmark replies and save reusable prompt sets.
+  - 💬 **Pick up where you left off.** Fieldwork shares saved chats and models
+    with the classic playground. Use `--classic` to open the original interface.
+
 - **0.1.10 · The Playground Became Easier to Use** — New in 0.1.10:
 
   - 🎨 **Three customizable themes:** ChatGPT, Claude, and GitHub Copilot layouts,
@@ -348,6 +363,6 @@ values afterward in Settings.
 
 ## 🏷️ Versioning
 
-- Current development series: `0.1.x`
-- Compatible updates increment the patch number: `0.1.9` → `0.1.10`
+- The current development series is `0.2.x`.
+- Compatible updates increment the patch number, for example `0.2.0` → `0.2.1`.
 - Breaking configuration or storage changes may increment the minor version
