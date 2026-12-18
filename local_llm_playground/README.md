@@ -1,18 +1,46 @@
 # 🌐 Local LLM Playground
 
-A lightweight browser chat for testing local GGUF models. Compare responses, adjust system instructions and sampling, inspect performance, and enable workspace tools on demand.
+**Fieldwork (Frontend2)** is the default browser interface for local GGUF chat. It streams responses, lets you compare models and keeps conversations on the same server as the classic playground.
 
 ## 🚀 Run
 
-Install the repository's [Python dependencies](../README.md#-install), then run from the repository root:
+From the repository root, use **64-bit Python 3.12**.
 
 ```powershell
 python local_llm_playground/main.py
 ```
 
-The launcher opens `http://127.0.0.1:8000`, discovers models, and automatically loads the last valid selection. It replaces an older playground instance on that port and leaves unrelated applications running. To switch models, select one beside the prompt and press **Load**; your conversation and draft stay available.
+Wait for the browser to open. You can also visit [Fieldwork](http://127.0.0.1:8000/) on the running server. Both `/` and `/frontend2/` serve the same interface.
 
-Add `.gguf` files to the root `models/` folder, or download them using **Settings → Model loading → Get models**.
+1. Add a compatible `.gguf` file to the repository’s `models/` directory or choose **Local models → Get models** to download one.
+2. Open the model picker below the message box, select the model and click **Load**. Try **2,048** context tokens and **0** GPU layers for a first CPU run.
+3. Ask a question. **Enter** sends, **Shift+Enter** adds a line and **Stop** interrupts a reply. Choose **Settings** to customize the theme.
+
+![Fieldwork showing a table comparing two local models](frontend2/docs/images/fieldwork-chat.png)
+
+| Dark mode | Mobile |
+| --- | --- |
+| <img src="frontend2/docs/images/fieldwork-code.png" alt="Dark chat with a Python code example" width="620"> | <img src="frontend2/docs/images/fieldwork-mobile.png" alt="Mobile chat about context windows" width="210"> |
+
+*The screenshots use sample conversations and illustrative metrics.* See the [Fieldwork guide](frontend2/README.md) for keyboard shortcuts, response settings, attachments, model comparisons, search and workspace tools.
+
+## What the launcher sets up
+
+- **Browser dependencies** ship in [`frontend2/dist/`](frontend2/dist/). Normal launches need no Node.js, pnpm or frontend build.
+- **Python dependencies** are reused when already available, including a working custom GPU setup. Otherwise the launcher creates `local_llm_playground/.venv` and installs the [playground packages](requirements-runtime.txt) there. Allow internet access for the first install. Subsequent launches reuse that environment.
+- **GGUF inference** uses a CPU build by default on a fresh install. Windows x64 with Python 3.12 has a prebuilt wheel. Other combinations may need a C++ build toolchain. Choose a compatible model separately.
+- **Recovery** handles a missing or incomplete browser bundle. With pnpm or npx available, the launcher tries to restore dependencies from the lockfile and rebuild. If that fails it serves the classic interface. Restore `frontend2/dist/` from the repository to get Fieldwork back.
+
+| Launch option | Effect |
+| --- | --- |
+| `--port 8100` | Serve on a different local port if 8000 is busy. |
+| `--no-browser` | Print the address and leave the browser closed. |
+| `--classic` | Open the [classic playground](http://127.0.0.1:8000/classic/) with the same saved chats and models. |
+| `--frontend2` | Keep older shortcuts working. Fieldwork is already the default. |
+
+## Classic interface reference
+
+The following controls and screenshots describe the original interface at [`/classic/`](http://127.0.0.1:8000/classic/). For the default interface, follow the [Fieldwork guide](frontend2/README.md).
 
 ## Get models
 

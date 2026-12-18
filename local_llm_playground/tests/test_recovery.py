@@ -173,10 +173,13 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(self.backend, "StreamingResponse", side_effect=lambda content, **kw: content):
             stream = self.backend.generate(self.chat_id, self.backend.GenerateRequest(**self.request))
         self.assertEqual(json.loads(next(stream))["type"], "start")
+        self.assertEqual(self.backend.runtime.snapshot()["active_chat_id"], self.chat_id)
         self.assertEqual(json.loads(next(stream))["type"], "token")
         stream.close()
         self.assertFalse(self.backend.runtime.generation_lock.locked())
+        self.assertIsNone(self.backend.runtime.snapshot()["active_chat_id"])
         self.assertEqual(self.messages()[-1]["status"], "interrupted")
+        self.assertEqual(self.messages()[-1]["interruption_reason"], "disconnect")
         self.assertEqual(self.messages()[-1]["content"], "A complete answer")
 
     def test_closing_after_done_does_not_append_an_interrupted_attempt(self):

@@ -1,0 +1,9 @@
+# Standalone playground only. Use prebuilt CPU wheels when available.
+--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+llama-cpp-python==0.3.35
+fastapi==0.115.14
+uvicorn==0.34.3
+httpx==0.28.1
+pydantic>=2.10,<3
+psutil>=7.0,<8
+pypdf>=7.0.1,<8

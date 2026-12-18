@@ -1,0 +1,4 @@
+* text=auto eol=lf
+dist/** -text
+dist/assets/** -diff linguist-generated
+preview.html -diff linguist-generated

@@ -1,0 +1,98 @@
+/* The same variables drive the transcript and the appearance sample. */
+.workspace.live {
+  --reading-face: var(--body-face);
+  --turn-gap: 28px;
+  --editor-corner: calc(var(--radius) + 6px);
+  --field-edge: color-mix(in srgb,var(--muted) 85%,var(--surface));
+}
+.workspace.live[data-typeface=sans] { --reading-face:'Source Sans',system-ui,sans-serif }
+.workspace.live[data-typeface=serif] { --reading-face:'Source Serif',Georgia,serif }
+.workspace.live[data-typeface=system] { --reading-face:system-ui,sans-serif }
+.workspace.live[data-corners=square] { --radius:4px; --editor-corner:5px }
+.workspace.live[data-corners=round] { --radius:20px; --editor-corner:27px }
+.workspace.live:not([data-corners=theme]) .composer {border-radius:var(--editor-corner)}
+.workspace.live:not([data-corners=theme]) .bubble {border-radius:var(--radius)}
+.workspace.live:not([data-corners=theme]) :is(.controls .send.icon,.controls .stop.icon,.row) {border-radius:var(--radius)}
+.workspace.live[data-theme] .prose {
+  font-family:var(--reading-face);font-size:var(--font-size);line-height:var(--leading)
+}
+.workspace.live .transcript .bubble {font-family:var(--reading-face);line-height:var(--leading)}
+.workspace.live .read,.workspace.live .dock {
+  width:min(var(--reading-width),100% - 72px);
+  font-size:var(--font-size)
+}
+.workspace.live .read .author,.workspace.live .assistant + .bubble {margin-top:var(--turn-gap)}
+.workspace.live[data-density=roomy] {--turn-gap:40px}
+.workspace.live[data-density=roomy] nav .item {margin-bottom:5px;min-height:42px}
+.workspace.live[data-density=roomy] .tools {margin-top:15px}
+.workspace.live[data-density=compact] {--turn-gap:16px}
+.workspace.live[data-density=compact] .assistant {margin-bottom:10px}
+.workspace.live[data-density=compact] .tools {margin-top:5px}
+.workspace.live[data-density=compact] .composer {padding-block:9px}
+.workspace.live .shortcuts {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:7px}
+.workspace.live .shortcuts .row {
+  gap:6px;padding:3px 9px;min-height:29px;font-size:14px;color:var(--text);
+  background:var(--side);border:1px solid var(--line)
+}
+.workspace.live .shortcuts .row:hover:enabled {border-color:var(--accent)}
+.workspace.live .sheet.settings {
+  display:flex;flex-direction:column;overflow:hidden;width:min(486px,100vw);padding:0;
+  border-width:0 0 0 1px;--panel-pad:clamp(14px,4vw,24px)
+}
+.workspace.live .sheet.settings > .sheetTop {
+  padding:18px var(--panel-pad) 12px;margin:0
+}
+.workspace.live .sheet.settings > .sheetTop [role=heading] {font-size:23px}
+@media (min-width:1280px) {
+  .workspace.live:has(.sheet.settings):not(:has(.inspector)) main {margin-right:486px}
+}
+.workspace.live :is(input,textarea)::placeholder {opacity:1}
+.workspace.live[data-theme] .composer,
+.workspace.live :is(.sheet,.inspector) :is(input:not([type=range]),select,textarea),
+.workspace.live .sheet .hex {border-color:var(--field-edge)}
+.workspace.live[data-theme] .composer:focus-within {border-color:var(--accent)}
+.workspace.live .composer textarea:focus-visible {outline:2px solid var(--accent);border-radius:4px}
+/* Keep the ring inside clipped scroll areas, including the last row of a queue. */
+.workspace.live :is(.transcript,.history .item,.fileChip button,.queued button):focus-visible {outline-offset:-3px}
+.workspace.live .controls .usage i {background:conic-gradient(var(--accent) var(--used),var(--field-edge) 0)}
+.workspace.live .controls .usage {min-width:24px;justify-content:center}
+.workspace.live .access .row,.workspace.live .banner button,
+.workspace.live .history .item[aria-current],.workspace.live .activity-trigger.pending,
+.workspace.live .fileChip,.workspace.live .slash .highlighted,
+.workspace.live .sheet :is(.location,.problem .row,.choices [aria-pressed=true]),
+.workspace.live .sheet.library :is(.tabs button[aria-pressed=true],button[aria-expanded=true]),
+.workspace.live .sheet.addons fieldset button,.workspace.live .tag {color:var(--text)}
+.workspace.live .slash .highlighted {box-shadow:inset 3px 0 var(--accent)}
+.workspace.live .history .item[aria-current] {box-shadow:inset 3px 0 var(--accent)}
+.workspace.live .access .row svg {color:var(--accent)}
+.workspace.live :is(.send.icon,.stop.icon,.primary):hover:enabled {
+  filter:none;box-shadow:0 0 0 2px var(--surface),0 0 0 3px var(--accent)
+}
+@media(pointer:fine) {
+  .workspace.live[data-density=compact] nav .item {min-height:30px;padding-block:5px;margin-bottom:1px}
+  .workspace.live[data-density=compact] .controls .row {min-height:28px;padding-block:3px}
+  .workspace.live[data-density=compact] .bar {min-height:49px}
+  .workspace.live[data-density=compact] .composer textarea {min-height:30px}
+}
+@media(pointer:coarse) {
+  .workspace.live :is(.row,.icon,.controls .row,.controls .icon,.access .row,.shortcuts .row,.tools .row) {min-height:44px}
+  .workspace.live :is(.icon,.controls .usage,.activity-trigger) {min-width:44px;justify-content:center}
+}
+@media(max-height:710px) {
+  .workspace.live .sheet.settings > .sheetTop {padding-block:7px}
+}
+@container (max-width:650px) {
+  .workspace.live .read,.workspace.live .dock {width:min(var(--reading-width),100% - 32px)}
+  .workspace.live .shortcuts .row {font-size:13px}
+}
+@media (forced-colors:active) {
+  .workspace.live :is(.composer,.sheet,button) {border:1px solid ButtonText}
+  .workspace.live button:disabled {border-color:GrayText;opacity:1}
+  .workspace.live :is([aria-pressed=true],[aria-current],[aria-selected=true],.slash .highlighted) {
+    border-color:Highlight;text-decoration:underline
+  }
+  .workspace.live :focus-visible,.workspace.live .composer textarea:focus-visible {outline-color:Highlight}
+  /* The label collapses to an icon on narrow screens. Windows hides the gradient. */
+  .workspace.live .controls .usage i {mask:none;border:2px solid ButtonText}
+  .workspace.live .split::after {background:ButtonText}
+}

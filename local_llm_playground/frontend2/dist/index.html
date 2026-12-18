@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>Fieldwork · Local LLM Playground</title>
+    <script>
+      if (location.protocol === 'file:' && location.pathname.endsWith('/index.html')) {
+        location.replace(location.pathname.endsWith('/dist/index.html') ? '../preview.html' : 'preview.html')
+      }
+      // Paint the saved color scheme while Svelte and the bundled fonts load.
+      try {
+        const p = JSON.parse(localStorage.getItem('playground.frontend2.appearance.v1') ||
+          localStorage.getItem('playground.frontend2.prototype.v1') || '{}')
+        const dark = p?.mode === 'dark' || (p?.mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        const root = document.documentElement.style
+        root.colorScheme = dark ? 'dark' : 'light'
+        root.backgroundColor = dark ? '#141917' : '#fcfcf9'
+      } catch {}
+    </script>
+    <script type="module" crossorigin src="/frontend2/assets/index-R3XIub-1.js"></script>
+    <link rel="stylesheet" crossorigin href="/frontend2/assets/style-BFtfNV-Z.css">
+  </head>
+  <body>
+    <div id="app"></div>
+  </body>
+</html>

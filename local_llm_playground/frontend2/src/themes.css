@@ -1,0 +1,161 @@
+/* Both the live workspace and each small preview use this palette. */
+[data-theme] {
+  --tint: color-mix(in srgb, var(--accent) 9%, var(--bg));
+}
+[data-theme=default] {
+  --bg:#fcfcf9; --side:#f4f4ef; --surface:#fff;
+  --text:#202820; --muted:#626c65; --line:#e2e4dc;
+}
+[data-theme=default][data-mode=dark] {
+  --bg:#141917; --side:#1a201d; --surface:#1d2521;
+  --text:#edf4ef; --muted:#a6b8af; --line:#343e38;
+}
+[data-theme=chatgpt] {
+  --bg:#fff; --side:#f9f9f9; --surface:#fff;
+  --text:#171717; --muted:#626262; --line:#e5e5e5;
+  --bubble:#f3f3f3; --selection:#eaeaea;
+}
+[data-theme=chatgpt][data-mode=dark] {
+  --bg:#212121; --side:#171717; --surface:#303030;
+  --text:#f5f5f5; --muted:#b4b4b4; --line:#404040;
+  --bubble:#303030; --selection:#2f2f2f; --on-accent:#171717;
+}
+[data-theme=claude] {
+  --bg:#faf9f5; --side:#f0efe9; --surface:#fffefa;
+  --text:#302e2a; --muted:#69665e; --line:#dfdcd2;
+  --bubble:#efede6; --selection:#e4e2d8;
+}
+[data-theme=claude][data-mode=dark] {
+  --bg:#272624; --side:#21201e; --surface:#30302c;
+  --text:#f0eee7; --muted:#bdb9ae; --line:#484741;
+  --bubble:#393833; --selection:#373631; --on-accent:#2c201c;
+}
+[data-theme=github-copilot] {
+  --bg:#fff; --side:#f6f8fa; --surface:#fff;
+  --text:#1f2328; --muted:#59636e; --line:#d1d9e0;
+  --selection:#e6edf5;
+}
+[data-theme=github-copilot][data-mode=dark] {
+  --bg:#0d1117; --side:#010409; --surface:#161b22;
+  --text:#e6edf3; --muted:#a1adb9; --line:#30363d;
+  --selection:#21262d; --on-accent:#0d1117;
+}
+
+/* ChatGPT */
+.workspace[data-theme=chatgpt] {
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size:14px; --body-face:ui-sans-serif,system-ui,sans-serif;
+  --measure:768px; --radius:16px;
+  --shadow:0 3px 12px #0000000d,0 1px 4px #00000008;
+  nav {width:260px; border-color:transparent; padding-inline:10px}
+  .brand {font-size:19px;font-weight:600;min-height:61px;letter-spacing:-.55px}
+  .brand svg:not(.lucide) {width:27px;height:27px}
+  .new, .search {background:none;border-color:transparent;box-shadow:none;color:var(--text);justify-content:flex-start;min-height:39px;font-weight:450;margin:0}
+  .new:hover,.search:hover {background:var(--hover)}
+  .history h2 {font-size:13px;font-weight:500;margin-top:28px}
+  .item {font-size:14px;min-height:37px;margin-bottom:0;border-radius:10px}
+  .item svg:not(.spin),.history h2 svg {display:none}
+  .item[aria-current] {color:var(--text);background:var(--selection);font-weight:500}
+  .bar {border-bottom-color:transparent}
+  .bar h1 {font-weight:550}
+  .bubble {border-radius:24px; background:var(--bubble);padding:11px 19px}
+  .author {gap:9px;margin-top:25px}
+  .author strong {font-size:14px;font-weight:550}
+  .author svg {width:23px;height:23px}
+  .prose {line-height:1.65}
+  .composer {border-radius:27px;padding-inline:15px;border-color:var(--line)}
+  .composer:focus-within {border-color:var(--muted)}
+  .composer textarea {font:inherit;font-size:16px}
+  .model,.usage,.tools {font-size:13px}
+  .queue {margin-inline:15px;border-radius:20px 20px 0 0}
+  .queued {font-size:13px}
+  .empty h2 {font-family:var(--body-face);font-weight:540;font-size:clamp(23px,4cqw,30px)}
+  .foot {font-size:12px}
+  pre {border-radius:16px}
+}
+
+/* Claude */
+.workspace[data-theme=claude] {
+  --body-face:'Source Serif',Georgia,serif;
+  --measure:728px; --radius:12px; --shadow:0 2px 6px #3026140b,0 6px 20px #30261405;
+  nav {width:268px}
+  .brand {font:560 26px/1 'Source Serif',Georgia,serif;letter-spacing:-1.1px}
+  .brand svg:not(.lucide) {width:27px;height:27px}
+  .logo {color:#d07450}
+  .new {border-color:transparent;background:none;box-shadow:none;padding-inline:9px;font-weight:520}
+  .new svg {background:var(--accent);color:var(--on-accent);border-radius:50%;padding:3px;width:23px;height:23px;stroke-width:2.3}
+  .new:hover {background:var(--hover)}
+  .search {color:var(--text);margin-top:1px}
+  .history h2 {margin-top:19px;font-weight:540}
+  .item {font-size:15px;min-height:35px}
+  .item[aria-current] {background:var(--selection);color:var(--text);font-weight:560}
+  .item .lucide-message-square {display:none}
+  .bar {border-color:transparent}
+  .bar h1 {font-weight:540}
+  .bubble {background:var(--bubble);border-radius:12px;font-family:'Source Sans',system-ui,sans-serif}
+  .prose {line-height:1.68}
+  .author {gap:8px}
+  .author strong {font-size:15px;font-weight:570}
+  .author svg {width:23px;height:23px}
+  .empty h2 {font-weight:450}
+  .queue {background:var(--bubble)}
+  .composer {border-radius:18px}
+  .controls .send.icon {border-radius:9px}
+  .insert.icon {border-radius:9px}
+  .controls .model {margin-left:auto}
+  .usage {margin-left:0}
+  .sample div {font-family:'Source Sans',system-ui,sans-serif}
+  pre {border:1px solid var(--line)}
+}
+
+/* GitHub Copilot */
+.workspace[data-theme=github-copilot] {
+  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  font-size:14px; --body-face:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  --measure:820px; --radius:7px; --shadow:0 1px 2px #1f23280c;
+  nav {width:276px;padding-inline:14px}
+  .brand {font-size:17px;min-height:60px;letter-spacing:-.35px}
+  .brand svg:not(.lucide) {width:27px;height:27px}
+  .brand .logo,.author .logo,.empty .logo {color:var(--text)}
+  .row,.icon {border-radius:6px}
+  .new {flex-direction:row-reverse;justify-content:space-between;min-height:34px;font-weight:580}
+  .search {border:1px solid var(--line);background:var(--bg);min-height:33px;margin-top:10px;padding-block:4px}
+  .history h2 {font-size:12px;font-weight:650;margin-top:22px}
+  .item {font-size:14px;min-height:34px;padding-block:6px}
+  .item[aria-current] {background:var(--selection);box-shadow:inset 3px 0 var(--accent);color:var(--text)}
+  .bar {background:var(--side);min-height:55px}
+  .bar h1 {font-size:15px;font-weight:600}
+  .bar .demo {background:var(--surface)}
+  .bubble {background:none;margin-left:0;max-width:100%;padding:0;font-size:calc(var(--font-size) + 2px);font-weight:600;line-height:1.4;letter-spacing:-.025em}
+  .author {margin-top:22px;gap:7px}
+  .author svg {width:24px;height:24px}
+  .author strong {font-weight:620;font-size:14px}
+  .empty h2 {font-family:var(--body-face);font-weight:600}
+  .prose {font-size:max(14px,var(--font-size) - 1px)}
+  .composer {border-radius:11px;border-color:var(--line);padding-inline:12px}
+  .composer:focus-within {outline:2px solid var(--accent);outline-offset:-1px}
+  .composer textarea {font-size:15px}
+  .model {font-size:13px;border:1px solid var(--line)}
+  .usage,.scope,.tools,.queued {font-size:13px}
+  .queue {margin-inline:0; background:var(--side);border-radius:10px 10px 0 0}
+  .foot {font-size:12px}
+  .code,pre {border:1px solid var(--line);border-radius:6px}
+  .controls .send.icon,.controls .insert,.controls .stop {border-radius:6px}
+  .steps,.proposal {box-shadow:var(--shadow)}
+}
+
+.workspace .nav nav {width:100%}
+.workspace[data-preset=Reading] {--body-face:'Source Serif',Georgia,serif; --measure:650px}
+.workspace[data-preset=Workbench] {--measure:920px; --radius:7px}
+@media (pointer:coarse) {
+  .workspace nav :is(.item,.search,.new) {min-height:44px}
+}
+@container (max-width:650px) {
+  .workspace[data-theme] .bar h1 {font-size:15px}
+  .workspace[data-theme] .composer {padding-inline:10px}
+  .workspace[data-theme] .composer textarea {font-size:16px}
+  .workspace[data-theme] .queue {margin-inline:4px}
+  .workspace[data-theme] .controls .model {margin-left:0}
+  .workspace[data-theme] .controls .usage {margin-left:auto}
+  .workspace[data-theme] .queued {font-size:13px}
+}

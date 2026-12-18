@@ -22,6 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from model_worker import ProcessModel as Llama
+from playground_startup import frontend_ready
 import psutil
 from pydantic import BaseModel, Field
 from addons import (
@@ -39,6 +40,7 @@ from workspace_tools import (
 ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = ROOT.parent
 FRONTEND = ROOT / "frontend"
+FRONTEND2 = ROOT / "frontend2" / "dist"
 DATA = ROOT / "data"
 CHATS = DATA / "chats"
 LOGS = ROOT / "logs"
@@ -285,6 +287,7 @@ class ModelRuntime:
                 self.error = "The model worker stopped. Load the model again to continue."
                 model_path = ""
             return {"status": "generating" if state == "ready" and self.generation_lock.locked() else state,
+                    "active_chat_id": self.active_chat_id,
                     "model_path": model_path, **model_thinking_settings(model_path),
                     "loaded_settings": dict(self.loaded_settings) if model_path else {}, "error": self.error,
                     "auto_load_suppressed": self.auto_load_suppressed,
@@ -453,6 +456,9 @@ async def lifespan(app):
 
 app = FastAPI(title="Local LLM Playground", lifespan=lifespan)
 app.mount("/assets", StaticFiles(directory=FRONTEND), name="assets")
+FIELDWORK_AVAILABLE = frontend_ready(ROOT)
+if FIELDWORK_AVAILABLE:
+    app.mount("/frontend2", StaticFiles(directory=FRONTEND2, html=True), name="frontend2")
 
 
 class LoadRequest(BaseModel):
@@ -574,6 +580,11 @@ def event(data: dict) -> str:
 
 @app.get("/")
 def index() -> FileResponse:
+    return FileResponse((FRONTEND2 if FIELDWORK_AVAILABLE else FRONTEND) / "index.html")
+
+
+@app.get("/classic/")
+def classic() -> FileResponse:
     return FileResponse(FRONTEND / "index.html")
 
 
@@ -1383,7 +1394,7 @@ def generate(chat_id: str, request: GenerateRequest) -> StreamingResponse:
                     "temperature": request.temperature, "thinking": thinking_enabled,
                     "thinking_support": support, "model": Path(runtime.model_path).name}
 
-        def persist(status, error=None):
+        def persist(status, error=None, *, interruption_reason=None):
             nonlocal metrics
             try:
                 metrics = response_metrics()
@@ -1392,6 +1403,7 @@ def generate(chat_id: str, request: GenerateRequest) -> StreamingResponse:
             append_event(chat_id, {"type": "assistant", "content": response, "status": status,
                                    "request_id": request_id, "message_id": message_id,
                                    "metrics": metrics, **({"error": error} if error else {}),
+                                   **({"interruption_reason": interruption_reason} if interruption_reason else {}),
                                    **({"tool_activity": [
                                        {**item, "status": "CANCELLED"} if item["status"] in {"approval", "running"} else item
                                        for item in activity.values()
@@ -1475,11 +1487,12 @@ def generate(chat_id: str, request: GenerateRequest) -> StreamingResponse:
                         yield event({"type": "token", "text": text})
 
             stopped = runtime.cancel.is_set()
-            persist("interrupted" if stopped else "complete")
+            persist("interrupted" if stopped else "complete", interruption_reason="stopped" if stopped else None)
             terminal = {"type": "stopped" if stopped else "done", "metrics": metrics}
             logger.info("Generation %s", "stopped" if stopped else "completed")
         except GeneratorExit:
-            persist("interrupted")
+            persist("interrupted", interruption_reason="stopped" if runtime.cancel.is_set() else "disconnect")
+            logger.info("Generation interrupted by a client disconnect")
             raise
         except Exception as error:
             logger.exception("Generation failed")

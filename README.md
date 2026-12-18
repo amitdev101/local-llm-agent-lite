@@ -2,8 +2,31 @@
 
 **Version 0.1.10**
 
-A fast, private coding agent optimized for running Qwen Coder GGUF models locally
-on Windows.
+Run GGUF models on your own computer. Use **Fieldwork** for browser chat and model testing, or **MyLLM** for a terminal coding agent optimized for Qwen Coder on Windows.
+
+## 🌐 Local LLM Playground
+
+From the repository root, run this with **64-bit Python 3.12**.
+
+```powershell
+python local_llm_playground/main.py
+```
+
+Fieldwork (Frontend2) opens automatically at [127.0.0.1:8000](http://127.0.0.1:8000/). Its interface, fonts and JavaScript dependencies ship with the repository. You can skip Node.js, npm and the CLI installation below. If Python packages are missing, the first launch needs internet access to set up `local_llm_playground/.venv`. Later launches reuse it.
+
+1. Put a compatible `.gguf` file in `models/` or open **Local models → Get models** to download one.
+2. Choose the model and click **Load**. Start with **0 GPU layers** for CPU inference.
+3. Type a question and press **Enter**. Open **Settings** to switch between Default, ChatGPT, Claude and GitHub Copilot.
+
+![Fieldwork in light mode showing a comparison of local model sizes and a follow-up draft](local_llm_playground/frontend2/docs/images/fieldwork-chat.png)
+
+Stream replies, queue follow-ups, attach documents, compare responses and search saved chats. **Tune response** adjusts instructions and sampling. **Context** shows how much of the model’s context window is in use.
+
+![Fieldwork in dark mode showing Python code for finding GGUF files](local_llm_playground/frontend2/docs/images/fieldwork-code.png)
+
+*Screenshots use sample conversations and illustrative metrics.* [View the mobile layout](local_llm_playground/frontend2/docs/images/fieldwork-mobile.png).
+
+See the [playground guide](local_llm_playground/README.md) for setup details or the [Fieldwork guide](local_llm_playground/frontend2/README.md) for shortcuts, tools and customization. The [classic interface](http://127.0.0.1:8000/classic/) shares your models and saved chats. Run with `--classic` to open it directly.
 
 ## 🎯 Built for
 
@@ -20,6 +43,8 @@ on Windows.
 - ↩️ Reversible file operations during the current run
 
 ## 🚀 Install
+
+These steps set up the **terminal tools**. The browser playground handles its own setup.
 
 Use 64-bit Python 3.12:
 
@@ -60,59 +85,6 @@ python myllm_local_chat_only.py "D:\path\to\model.gguf"
 - ♻️ `/reset` starts a fresh conversation
 - 🚪 `/exit` closes the chat
 - 📝 JSONL logs are stored in `model_chat_logs/<date>/`
-
-## 🌐 Local LLM Playground
-
-Run the standalone browser interface for direct model testing—no CLI conversation is required:
-
-```powershell
-python local_llm_playground/main.py
-```
-
-- 🔎 Discovers GGUF files from `models/`
-- ⚡ Automatically loads the last valid model
-- 🌐 Opens the browser at `http://127.0.0.1:8000`
-- ♻️ Replaces only an older playground instance on port `8000`
-- 🛡️ Refuses to stop unrelated applications using that port
-
-Choose **ChatGPT**, **Claude**, or **GitHub Copilot** layouts in light or dark mode, with Local LLM Playground branding. Each theme has its own JSON/CSS configuration for names, wording, logos, colors, and placement.
-
-![Local LLM Playground in the Claude dark theme](local_llm_playground/docs/images/themes/claude-dark.png)
-
-*Playwright capture with sample conversation data. The displayed metrics are illustrative.*
-
-The interface provides:
-
-- 🤖 Explicit model selection and loading, with visible Thinking support
-- ⬇️ Download public GGUF models from Settings, with progress, pause/resume, and explicit loading
-- 🌊 Streaming with Stop, Copy, Retry, Regenerate in a new chat, and Continue
-- 💭 Collapsed reasoning when returned, plus expandable response details
-- 💬 Searchable JSONL history and per-chat drafts restored after refresh
-- ⚙️ Grouped response options, per-chat preferences, and explicit saved defaults
-- 📚 Saved profiles and prompt templates, starter prompts, an expanded editor, and Edit prompt branches
-- 📊 Stored token-usage heatmaps across chats and individual responses
-- 📖 Browse other chats during generation; choose reading size, spacing, and send shortcuts
-- ⏭️ Queue follow-up prompts during a response and remove any that are still waiting
-- 🗂️ Archive or restore chats, undo moves to Trash, navigate branches, and search message text
-- 💾 Export chats as Markdown and restore JSON backups of chats and Library items
-- 🧰 Cancel model loading, unload models, and check RAM, disk space, and CPU starter settings
-- ✏️ Edit saved prompts and profiles or customize a starter item in the Library
-- 📊 Context usage, first-token latency, speed, and token metrics
-- 📱 Responsive layouts, keyboard shortcuts, and an always-visible composer
-- ♾️ No fixed output-token limit; generation stops at EOS, context boundary, interruption, or error
-- 🧰 Optional workspace tools for listing, searching, and reading files. Approve edits and project checks in chat, and undo completed edits.
-- ⚙️ Remember the last successful context size, GPU layers, and thread count for each model
-- 📎 Attach text, code, and PDFs with previews and page selection for large PDFs
-- ⌨️ The prompt box starts at one line, grows with your draft, and scrolls at its height limit
-
-See the [Playground README and six-theme gallery](local_llm_playground/README.md), [theme customization guide](local_llm_playground/docs/themes.md), and [chat behavior guide](local_llm_playground/docs/usability.md).
-
-Use **Settings → Model loading → Get models** to browse public Hugging Face repositories. See the [model download guide and screenshot](local_llm_playground/docs/model-downloads.md).
-
-While a response runs, type a follow-up and select **Queue prompt**. Waiting prompts
-appear above the composer and send in order. Select **Remove** to skip a prompt
-that is still waiting. A stopped or failed response, or a page refresh, pauses
-the queue until you select **Resume queue**.
 
 ## 💡 Example prompts
 
