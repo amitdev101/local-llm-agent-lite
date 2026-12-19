@@ -31,7 +31,9 @@ Wait for the browser to open. You can also visit [Fieldwork](http://127.0.0.1:80
 | Fieldwork (default) | [frontend/](frontend/README.md) · Svelte and TypeScript | `/` or `/frontend/` |
 | Classic (standalone) | [frontendStandalone/](frontendStandalone/) · HTML, CSS and JavaScript | `/classic/` |
 
-FastAPI serves only Fieldwork’s compiled `frontend/dist/` at its browser path. The classic client uses `/assets/`. Existing `/frontend2/` bookmarks and browser preferences continue to work. See the [proposed coding agent integration](frontend/agent-plan.md) for future work.
+FastAPI serves only Fieldwork’s compiled `frontend/dist/` at its browser path. The classic client uses `/assets/`. Existing `/frontend2/` bookmarks and browser preferences continue to work.
+
+To [ask Agent about a local project](frontend/README.md#ask-agent-about-a-project), load a model in Fieldwork, switch from **Chat** to **Agent** and connect a folder. Agent can search and read files, cite the lines it used and return to Chat with the same model. Its workspace access is read-only.
 
 ## What the launcher sets up
 

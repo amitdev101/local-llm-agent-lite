@@ -4,14 +4,15 @@
   import { api, problem } from './api'
   import type { Workspace } from './workspace'
 
-  let { current, planning, save }: {
+  let { current, planning, agent, save }: {
     current:Workspace|null
     planning:boolean
+    agent:boolean
     save:(value:Workspace|null)=>void
   } = $props()
   let folder = $state(untrack(()=>current?.path || ''))
   let resolved = $state(untrack(()=>current?.path || ''))
-  let change = $state(untrack(()=>current?.allow_changes || false))
+  let change = $state(untrack(()=>!agent && !!current?.allow_changes))
   let checking = $state(false)
   let error = $state('')
 
@@ -51,13 +52,16 @@
       <span>Read only<small>Explore the code and ask questions.</small></span>
       <input type="radio" name="access" aria-label="Read only" value={false} bind:group={change}/>
     </label>
+    {#if !agent}
     <label class:chosen={change}>
       <ShieldCheck size={18}/>
       <span>Ask before changes<small>Review each edit and check before it runs.</small></span>
       <input type="radio" name="access" aria-label="Ask before changes" value={true} bind:group={change}/>
     </label>
+    {/if}
   </fieldset>
   {#if planning}<p>This plan stays read-only. The selected access will apply to later prompts.</p>{/if}
+  {#if agent}<p>Agent can inspect files and cite lines. It cannot edit files or run checks.</p>{/if}
 {/if}
 <div class="actions">
   {#if current}<button class="row" onclick={()=>save(null)}>Disconnect</button>{/if}

@@ -29,6 +29,7 @@ function row(item: ToolActivity, run: string): ActivityRow {
 // One instance belongs to one Thread. Only a live, authorized run can open a decision.
 export class ActivityState {
   items = $state<ActivityRow[]>([])
+  selected = $state('')
   error = $state('')
   undoing = $state(false)
   folder = $state('')
@@ -45,8 +46,12 @@ export class ActivityState {
 
   history(messages: Message[]) {
     if (this.run) return
+    const excerpts = new Map(this.items.filter(item => item.output && item.name === 'read_file')
+      .map(item => [JSON.stringify([item.run, item.id, item.target]), item.output]))
     this.items = messages.flatMap(message => (message.tool_activity ?? []).map(item => {
       const saved = row(item, message.id)
+      if (message.mode === 'agent' && saved.name === 'read_file' && saved.status === 'OK')
+        saved.output ||= excerpts.get(JSON.stringify([message.id, saved.id, saved.target]))
       if (['approval', 'running'].includes(saved.status)) saved.status = 'STALE'
       return saved
     }))

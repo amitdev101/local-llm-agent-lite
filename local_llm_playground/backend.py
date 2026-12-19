@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 import uuid
@@ -33,6 +34,7 @@ from token_usage import TokenUsageStore
 from model_downloads import DownloadError, ModelDownloads, repository_id
 from searxng_local import LocalSearxng, URL as DOCKER_SEARXNG_URL
 from searxng_native import NativeSearxng, URL as NATIVE_SEARXNG_URL, unsupported_reason as native_searxng_unsupported
+from agent_http import AgentService, GrantRequest, RunRequest, StopRequest, check_mutation
 from workspace_tools import (
     ToolAccess, ToolApproval, WorkspaceTools, approvals, resolve_workspace, tool_instructions, tool_schema, undo_edit,
 )
@@ -187,6 +189,79 @@ def read_events(chat_id: str) -> list[dict]:
     return events
 
 
+def agent_history_fields(row: dict) -> dict:
+    """Validate and retain only display data from an Agent record."""
+    result = dict(row)
+    if result.get("mode") != "agent":
+        return result
+    for key in ("run_id", "agent_message_id"):
+        if key in result and (not isinstance(result[key], str) or not result[key] or len(result[key]) > 128 or any(ord(c) < 32 for c in result[key])):
+            raise ValueError("Invalid agent identifier")
+    if "run_id" not in result:
+        raise ValueError("Missing agent run identifier")
+    def safe_path(value):
+        return (isinstance(value, str) and bool(value) and len(value) <= 1024
+                and not value.startswith(("/", "\\")) and ":" not in value
+                and all(part not in ("", ".", "..") for part in value.replace("\\", "/").split("/"))
+                and not any(ord(c) < 32 for c in value))
+    if "references" in result:
+        refs = result["references"]
+        if not isinstance(refs, list) or len(refs) > 128:
+            raise ValueError("Invalid references")
+        clean = []
+        for ref in refs:
+            if (not isinstance(ref, dict) or any(not isinstance(ref.get(k), str) or not ref[k] or len(ref[k]) > 128 for k in ("id", "action_id"))
+                    or not safe_path(ref.get("path")) or type(ref.get("start_line")) is not int
+                    or type(ref.get("end_line")) is not int or not 0 < ref["start_line"] <= ref["end_line"]):
+                raise ValueError("Invalid reference")
+            clean.append({k: ref[k] for k in ("id", "action_id", "path", "start_line", "end_line")})
+        result["references"] = clean
+    if "tool_activity" in result:
+        activity = result["tool_activity"]
+        if not isinstance(activity, list) or len(activity) > 128:
+            raise ValueError("Invalid agent activity")
+        clean = []
+        activity_ids = set()
+        for item in activity:
+            if (not isinstance(item, dict) or any(not isinstance(item.get(k), str) or not item[k] or len(item[k]) > 128 or any(ord(c) < 32 for c in item[k]) for k in ("id", "name", "status"))
+                    or item["id"] in activity_ids or item["name"] not in ("list_files", "search", "read_file")
+                    or item["status"] not in ("running", "OK", "FAILED", "REJECTED", "CANCELLED")):
+                raise ValueError("Invalid agent activity")
+            activity_ids.add(item["id"])
+            entry = {k: item[k] for k in ("id", "name", "status")}
+            if "target" in item:
+                if not safe_path(item["target"]):
+                    raise ValueError("Invalid activity target")
+                entry["target"] = item["target"]
+            clean.append(entry)
+        result["tool_activity"] = clean
+    reads = {item["id"]: item.get("target") for item in result.get("tool_activity", [])
+             if item["name"] == "read_file" and item["status"] == "OK"}
+    if any(reads.get(ref["action_id"]) != ref["path"] for ref in result.get("references", [])):
+        raise ValueError("Agent reference does not match a successful read")
+    if result.get("interruption_reason") not in ("stopped", "disconnect"):
+        result.pop("interruption_reason", None)
+    allowed = {"type", "time", "content", "status", "request_id", "message_id", "agent_message_id", "mode", "run_id", "references", "tool_activity", "metrics", "error", "usage_inherited", "interruption_reason"}
+    return {key: value for key, value in result.items() if key in allowed}
+
+
+def recover_agent_history() -> None:
+    """Record abandoned Agent runs once, without restoring their authority."""
+    with chat_lock:
+        for path in CHATS.glob("*.jsonl"):
+            try:
+                events = read_events(path.stem)
+                terminal = {(e.get("run_id"), e.get("message_id")) for e in events if e.get("type") == "assistant" and e.get("mode") == "agent"}
+                for event in events:
+                    run_id, message_id = event.get("run_id"), event.get("agent_message_id")
+                    if event.get("type") != "user" or event.get("mode") != "agent" or not isinstance(run_id, str) or not run_id or not isinstance(message_id, str) or not message_id or (run_id, message_id) in terminal:
+                        continue
+                    append_event(path.stem, {"type": "assistant", "content": "", "status": "interrupted", "message_id": message_id, "request_id": event.get("request_id"), "mode": "agent", "run_id": run_id, "references": [], "tool_activity": []})
+                    terminal.add((run_id, message_id))
+            except Exception:
+                logger.exception("Could not recover Agent history in %s", path)
+
+
 def chat_view(chat_id: str) -> dict:
     events = read_events(chat_id)
     title = "New chat"
@@ -200,6 +275,11 @@ def chat_view(chat_id: str) -> dict:
     undone_tools = {}
     created_at = events[0].get("time", "") if events else ""
     for index, event in enumerate(events):
+        if event.get("mode") == "agent":
+            try:
+                event = agent_history_fields(event)
+            except ValueError:
+                continue
         kind = event.get("type")
         if kind in {"created", "renamed"}:
             title = event.get("title", title)
@@ -238,7 +318,7 @@ def chat_view(chat_id: str) -> dict:
         if message["type"] == "assistant" and message["id"] in bookmarks and message.get("status", "complete") == "complete":
             message["bookmarked"] = True
         for item in message.get("tool_activity", []):
-            if item["id"] in undone_tools:
+            if message.get("mode") != "agent" and item["id"] in undone_tools:
                 item.update(status="UNDONE", output=undone_tools[item["id"]], undo=False)
     return {
         "id": chat_id,
@@ -262,6 +342,8 @@ class ModelRuntime:
         self.error = ""
         self.loaded_settings = {}
         self.active_chat_id = None
+        self.agent_run_id = None
+        self.model_instance_id = None
         self.cancel = threading.Event()
         self.generation_lock = threading.Lock()
         self.lifecycle_lock = threading.RLock()
@@ -288,6 +370,7 @@ class ModelRuntime:
                 model_path = ""
             return {"status": "generating" if state == "ready" and self.generation_lock.locked() else state,
                     "active_chat_id": self.active_chat_id,
+                    "agent": {"version": 1, "access": "read", "model_instance_id": self.model_instance_id if model_path else None, "active_run_id": self.agent_run_id},
                     "model_path": model_path, **model_thinking_settings(model_path),
                     "loaded_settings": dict(self.loaded_settings) if model_path else {}, "error": self.error,
                     "auto_load_suppressed": self.auto_load_suppressed,
@@ -319,6 +402,7 @@ class ModelRuntime:
                 self.close_model(self.llm)
                 self.llm = None
                 self.model_path = ""
+                self.model_instance_id = None
                 self.loaded_settings = {}
                 candidate = self.llm = Llama(
                     model_path=str(path),
@@ -335,6 +419,7 @@ class ModelRuntime:
                 if cancelled.is_set():
                     return {**self.snapshot(), "load_cancelled": True}
                 self.model_path = str(path)
+                self.model_instance_id = str(uuid.uuid4())
                 self.loaded_settings = {key: settings[key] for key in ("context_size", "gpu_layers", "threads")}
                 self.loaded_settings["model_path"] = str(path)
                 self.status = "ready"
@@ -360,6 +445,7 @@ class ModelRuntime:
                     self.llm = None
                 self.model_path = ""
                 self.loaded_settings = {}
+                self.model_instance_id = None
                 if cancelled.is_set() and self.llm is None:
                     return {**self.snapshot(), "load_cancelled": True}
                 self.status = "error"
@@ -409,6 +495,7 @@ class ModelRuntime:
             with self.lifecycle_lock:
                 self.llm = None
                 self.model_path = ""
+                self.model_instance_id = None
                 self.loaded_settings = {}
                 self.load_id = None
                 if done is None or done.is_set():
@@ -443,17 +530,20 @@ async def monitor_idle_model(stop: asyncio.Event) -> None:
 
 @asynccontextmanager
 async def lifespan(app):
+    await run_in_threadpool(recover_agent_history)
     stop = asyncio.Event()
     monitor = asyncio.create_task(monitor_idle_model(stop))
     try:
         yield
     finally:
+        await run_in_threadpool(agent_service.shutdown)
         stop.set()
         await monitor
         await run_in_threadpool(native_searxng.close)
         runtime.close_model(runtime.llm)
 
 
+agent_service = AgentService(sys.modules[__name__])
 app = FastAPI(title="Local LLM Playground", lifespan=lifespan)
 app.mount("/assets", StaticFiles(directory=STANDALONE), name="assets")
 FIELDWORK_AVAILABLE = frontend_ready(ROOT)
@@ -733,6 +823,29 @@ def status() -> dict:
     return runtime.snapshot()
 
 
+@app.post("/api/chats/{chat_id}/agent/grants")
+def agent_grant(chat_id: str, values: GrantRequest, request: Request):
+    check_mutation(request)
+    return agent_service.grant(chat_id, values)
+
+
+@app.post("/api/chats/{chat_id}/agent/runs")
+def agent_start(chat_id: str, values: RunRequest, request: Request):
+    check_mutation(request)
+    return agent_service.start(chat_id, values)
+
+
+@app.get("/api/chats/{chat_id}/agent/requests/{request_id}")
+def agent_lookup(chat_id: str, request_id: str):
+    return agent_service.lookup(chat_id, request_id)
+
+
+@app.post("/api/chats/{chat_id}/agent/runs/{run_id}/stop")
+def agent_stop(chat_id: str, run_id: str, values: StopRequest, request: Request):
+    check_mutation(request)
+    return agent_service.stop(chat_id, run_id, values.control_token)
+
+
 @app.get("/api/models")
 def models() -> list[dict]:
     return [{
@@ -899,7 +1012,10 @@ def chat_backup(include_usage: bool = False) -> dict:
 
 def backup_lines(events: list[dict]) -> bytes:
     """Validate fields used by the chat reader before writing any restored files."""
+    cleaned = []
     for row in events:
+        row = agent_history_fields(row)
+        cleaned.append(row)
         kind = row.get("type")
         if not isinstance(row.get("time", ""), str):
             raise ValueError("Invalid chat timestamp")
@@ -941,7 +1057,7 @@ def backup_lines(events: list[dict]) -> bytes:
                     raise ValueError("Invalid tool activity")
         else:
             raise ValueError("Unrecognized chat event")
-    return "".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row in events).encode("utf-8")
+    return "".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row in cleaned).encode("utf-8")
 
 
 @app.post("/api/chat-backup/restore")
@@ -1021,6 +1137,8 @@ def branch_chat(chat_id: str, request: BranchRequest) -> dict:
                    if item["id"] == request.message_id and item["type"] == "assistant"), None)
     if target is None:
         raise HTTPException(404, "Response not found")
+    if source["messages"][target].get("mode") == "agent":
+        raise HTTPException(409, "Use Edit task to start another Agent run")
     if source["messages"][target].get("status", "complete") != "complete":
         raise HTTPException(409, "Use Retry for a failed or stopped response")
     user_index = next((index for index in range(target - 1, -1, -1)
@@ -1048,7 +1166,7 @@ def branch_chat(chat_id: str, request: BranchRequest) -> dict:
             else:
                 copied["message_id"] = item["id"]
                 copied["usage_inherited"] = True
-                if "tool_activity" in copied:
+                if "tool_activity" in copied and copied.get("mode") != "agent":
                     copied["tool_activity"] = [{**activity, "undo": False} for activity in copied["tool_activity"]]
             append_event(branch_id, copied)
     return chat_view(branch_id)
@@ -1161,7 +1279,10 @@ def delete_chat(chat_id: str) -> dict:
 
 @app.post("/api/generation/stop")
 def stop_generation() -> dict:
-    runtime.cancel.set()
+    with runtime.lifecycle_lock:
+        if runtime.agent_run_id is not None:
+            raise HTTPException(409, "Stop the agent run using its scoped control")
+        runtime.cancel.set()
     return {"stopping": runtime.generation_lock.locked()}
 
 
@@ -1309,6 +1430,8 @@ def generate(chat_id: str, request: GenerateRequest) -> StreamingResponse:
                        if item["type"] == "user" and request.request_id
                        and item["request"]["request_id"] == request.request_id), None)
         if target is not None:
+            if saved[target].get("mode") == "agent":
+                raise HTTPException(409, "Agent requests cannot be retried through Chat")
             if any(item["type"] == "user" for item in saved[target + 1:]):
                 raise HTTPException(409, "Only the latest response can be retried")
             if saved[target]["content"] != request.message.strip():

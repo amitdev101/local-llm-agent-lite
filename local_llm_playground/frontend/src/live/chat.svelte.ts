@@ -1,4 +1,4 @@
-import { api, generate, problem } from './api'
+import { api, generate, agentGenerate, problem, type AgentReference } from './api'
 import { ModelsState, type ResponseSettings } from './models.svelte'
 import { forgetChat, options, read, readDraft, readQueue, write, type Pending } from './local.svelte'
 import { compose, type Attachment } from './attachments'
@@ -13,6 +13,7 @@ export type Message = {
   request?:SavedRequest; request_id?:string; error?:string; interruption_reason?:string
   metrics?:Record<string,unknown>|null
   tool_activity?:ToolActivity[]
+  mode?:string; run_id?:string; references?:AgentReference[]
   bookmarked?:boolean
 }
 type Detail = Summary & {messages:Message[]; settings:Partial<ResponseSettings>}
@@ -34,6 +35,7 @@ export class Thread {
   get missing() {return this.files.some(f=>f.contents===undefined)}
   get composed() {return this.missing?'':compose(this.draft,this.files)}
   planning = $state(false)
+  agentMode = $state(false)
   workspace = $state.raw<Workspace|null>(null)
   activity = new ActivityState()
   alternate = $state<string|null>(null)
@@ -182,6 +184,7 @@ export class Session {
   editing = $state<Pending|null>(null)
   preview = $state<Preview|null>(null)
   previewError = $state('')
+  private agentControl?: {abort:AbortController; run?:string; token?:string; stopRequested:boolean}
   private previewTask?: Promise<void>
   private previewVersion = 0
   private timer?: ReturnType<typeof setTimeout>
@@ -197,7 +200,7 @@ export class Session {
   onApproval: (thread:Thread)=>void = () => {}
 
   get runningId() { return this.current?.id || this.models.status.active_chat_id }
-  get busy() { return this.current === this.active && !this.starting }
+  get busy() { return this.current === this.active && (!this.starting || !!this.agentControl) }
   get canSend() {
     return this.ready && this.active.loaded && !this.active.loading && !this.active.activity.undoing && !this.starting &&
       !this.stopping && !this.models.loading && !this.models.pending && !this.models.offline &&
@@ -358,6 +361,7 @@ export class Session {
     const t = this.active
     const text = t.draft.trim()
     if (!this.canSend || (!text && !t.files.length) || t.missing) return
+    if (t.agentMode) { void this.runAgent(t,text); return }
     const item = this.pending(t,text)
     if (t.search!==null) {
       item.webQuery=t.search.trim() || text
@@ -377,16 +381,123 @@ export class Session {
     }
     void this.dispatch(t,item,'send')
   }
+  private async runAgent(t:Thread, task:string) {
+    if (this.current || this.runningId || t.queue.length) {
+      t.error='Wait for the current reply and clear the queue before starting Agent.'
+      return
+    }
+    if (!t.workspace) { t.error='Choose and check a folder before starting Agent.'; return }
+    if (t.files.length || t.search!==null) { t.error='Remove attachments and web search, or continue in Chat.'; return }
+
+    const workspace=t.workspace, revision=t.revision, item=this.pending(t,task)
+    const instance=this.models.status.agent?.model_instance_id
+    const control={abort:new AbortController(), stopRequested:false} as {abort:AbortController; run?:string; token?:string; stopRequested:boolean}
+    this.agentControl=control
+    this.current=t
+    this.starting=true
+    this.clearPreview()
+    t.error=t.notice=''
+    let submitted=false, clearedRevision:number|undefined, failure='', outcome=''
+    try {
+      const status=await this.models.refresh()
+      if (status.agent?.version!==1 || !instance || status.agent.model_instance_id!==instance ||
+          status.active_chat_id || !this.models.ready || status.model_path!==item.expected_model_path)
+        throw new Error('The loaded model changed or is unavailable. Review the model and try again.')
+      if (control.stopRequested) return
+      if (t.id==='new') await this.create(t,item)
+      if (workspace!==t.workspace) throw new Error('Workspace changed. Review the folder and try again.')
+      if (control.stopRequested) return
+
+      const response=await fetch(path(t.id)+'/agent/grants',{
+        method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({path:workspace.path,expected_model_path:status.model_path,model_instance_id:instance}),
+        signal:control.abort.signal
+      })
+      if (!response.ok) {
+        const detail=(await response.json().catch(()=>null))?.detail
+        throw new Error(typeof detail==='string' ? detail : 'Could not obtain read-only workspace access.')
+      }
+      const {grant}=await response.json() as {grant:string}
+      if (workspace!==t.workspace) throw new Error('Workspace changed. Review the folder and try again.')
+      if (control.stopRequested) return
+      submitted=true
+      await agentGenerate(t.id,{request_id:item.request_id,task,expected_model_path:status.model_path,model_instance_id:instance,grant},control.abort.signal,event=>{
+        if (event.type==='start') {
+          control.run=event.run_id
+          control.token=event.control_token
+          t.activity.start(t.id,false,event.message_id,workspace.path)
+          t.messages.push({id:item.request_id,type:'user',content:task,status:'complete',request_id:item.request_id,mode:'agent',run_id:event.run_id})
+          t.messages.push({id:event.message_id,type:'assistant',content:'',status:'streaming',request_id:item.request_id,mode:'agent',run_id:event.run_id})
+          if (t.revision===revision) { t.clearDraft(); clearedRevision=t.revision }
+          this.starting=false
+          this.stateText='Agent started'
+          this.onUpdate(t,true)
+          if (control.stopRequested) void this.stopAgent(t,control).catch(e=>{failure=problem(e)})
+        } else if (event.type==='agent_step') {
+          this.stateText=`${event.phase} · Step ${event.step} of ${event.max_steps}`
+        } else if (event.type==='tool_activity') {
+          t.activity.event(event)
+        } else if (event.type==='done') {
+          outcome='complete'
+          const message=t.messages.find(m=>m.run_id===event.run_id && m.type==='assistant')
+          if (message) { message.content=event.answer; message.references=event.references; message.metrics=event.metrics; message.status='complete' }
+        } else if (event.type==='stopped' || event.type==='error') {
+          outcome=event.type==='error'?'error':'interrupted'
+          const message=t.messages.find(m=>m.run_id===event.run_id && m.type==='assistant')
+          if (message) { message.status=outcome; if (event.type==='error') message.error=event.message }
+          if (event.type==='error') failure=event.message
+        }
+        this.onUpdate(t)
+      })
+    } catch(e) {
+      if (!control.stopRequested) failure=problem(e)
+      if (submitted) {
+        try {
+          const result=await api<{status:'running'|'complete'|'interrupted'|'error';run_id:string;message_id:string}>(path(t.id)+'/agent/requests/'+encodeURIComponent(item.request_id))
+          outcome=result.status
+          t.notice=result.status==='running' ? 'The Agent run is still active. Reopen this chat to check its outcome.' :
+            result.status==='complete' ? 'The Agent run completed. Reload the chat to see the saved answer.' :
+            result.status==='interrupted' ? 'The Agent run was interrupted.' : 'The Agent run failed. Review the saved outcome.'
+        } catch {
+          t.notice='The Agent outcome could not be confirmed. Reopen the chat to check before sending again.'
+        }
+      }
+    } finally {
+      t.activity.end()
+      if (submitted) {
+        await this.fetchThread(t)
+        await this.reloadIndex()
+        const saved=t.messages.find(m=>m.type==='assistant' && m.mode==='agent' && m.request_id===item.request_id)
+        if (saved && t.loaded && saved.status!=='streaming') {
+          if (failure && saved.status==='complete') t.notice='Recovered the saved Agent answer after the connection dropped.'
+          failure=''
+          outcome=saved.status
+        }
+      }
+      if (failure) t.error=failure
+      if (outcome==='error' && clearedRevision!==undefined && t.revision===clearedRevision && !t.draft) t.edit(task)
+      await this.models.refresh().catch(()=>null)
+      this.agentControl=undefined
+      this.current=null
+      this.starting=this.stopping=false
+      this.release(t)
+    }
+  }
+  private async stopAgent(t:Thread, control:{abort:AbortController;run?:string;token?:string;stopRequested:boolean}) {
+    control.stopRequested=true
+    if (!control.run || !control.token) { control.abort.abort(); return }
+    await api(path(t.id)+'/agent/runs/'+encodeURIComponent(control.run)+'/stop',{control_token:control.token})
+  }
   retry(t:Thread, withAccess=false) {
     const req = t.last?.request
-    if (!req || this.current || !this.canSend) return
+    if (!req || t.last?.mode==='agent' || this.current || !this.canSend) return
     const planning = read('plan.'+t.id+'.'+req.request_id)===true
     const item:Pending = {...this.pending(t,req.message),request_id:req.request_id,planning}
     if (withAccess && t.workspace && !req.web_query) item.scope='read'
     void this.dispatch(t,item,'retry')
   }
   continueChat(t:Thread) {
-    if (this.canSend && !this.current && t.last?.type === 'assistant' && t.last.status==='complete')
+    if (this.canSend && !this.current && t.last?.mode!=='agent' && t.last?.type === 'assistant' && t.last.status==='complete')
       void this.dispatch(t,this.pending(t,'Continue.'),'continue')
   }
   resume(t:Thread) {
@@ -656,7 +767,9 @@ export class Session {
   }
   async stop() {
     const t=this.current
-    if (!t || this.starting || this.stopping) return
+    if (!t || this.stopping) return
+    if (this.agentControl) { if (this.active!==t) return; this.stopping=true; try { await this.stopAgent(t,this.agentControl) } catch(e) {t.error=problem(e);this.stopping=false} return }
+    if (this.starting) return
     this.stopping=true
     try {
       const status=await this.models.refresh()

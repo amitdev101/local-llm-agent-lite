@@ -1,18 +1,20 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { webLink } from './answer'
+  import CodeBlock from './CodeBlock.svelte'
   import {
     ArrowLeft, Check, ChevronRight, CircleAlert, CircleCheck, FileCode2, Files,
     LoaderCircle, MessageSquarePlus, PencilLine, Terminal, Undo2
   } from '@lucide/svelte'
   import { diffLines, groupActivity, type ActivityRow, type ActivityState } from './activity.svelte'
 
-  let { activity, chatId, prompt, busy, note, close, refresh, revise, collapseReads }: {
+  let { activity, chatId, prompt, busy, note, close, refresh, revise, collapseReads, syntaxHighlighting }: {
     activity: ActivityState
     chatId: string
     prompt: string
     busy: boolean
     collapseReads: boolean
+    syntaxHighlighting: boolean
     note: (text: string) => void
     close: () => void
     refresh: () => void
@@ -42,6 +44,9 @@
 
   $effect(() => {
     if (pending && content) content.scrollTop = 0
+    else if (activity.selected) void tick().then(()=>{
+      content?.querySelector('.entry.selected')?.scrollIntoView({block:'nearest'})
+    })
   })
 
   function status(item: ActivityRow) {
@@ -88,8 +93,9 @@
 {#snippet entry(item: ActivityRow)}
   {@const success = item.status === 'OK' || item.status === 'UNDONE'}
   {@const waiting = ['running', 'SUBMITTING', 'APPROVED', 'DECLINING', 'UNKNOWN'].includes(item.status)}
-  <div class="entry">
-    <details open={!success || item.status === 'UNDONE' || (!collapseReads && ['read_file','search','list_files'].includes(item.name))}>
+  {@const cited = activity.selected===item.run+':'+item.id}
+  <div class="entry" class:selected={cited}>
+    <details open={cited || !success || item.status === 'UNDONE' || (!collapseReads && ['read_file','search','list_files'].includes(item.name))}>
       <summary>
         {#if success}<CircleCheck class="ok" size={17}/>
         {:else if waiting}<LoaderCircle class="spin" size={17}/>
@@ -103,7 +109,13 @@
       {#if item.status === 'STALE'}
         <p class="help">This action is no longer live. Saved activity cannot reopen an approval.</p>
       {/if}
-      {#if item.output}<pre>{item.output}</pre>{/if}
+      {#if item.output && cited && item.name==='read_file'}
+        <CodeBlock language={item.target?.split('.').at(-1) ?? ''} source={item.output} enabled={syntaxHighlighting}/>
+      {:else if item.output}
+        <pre>{item.output}</pre>
+      {:else if cited}
+        <p class="help">The file location is saved. For a fresh excerpt, reconnect the folder and ask Agent to read it again.</p>
+      {/if}
       {#each item.sources || [] as source}
         {@const href=webLink(source.url)}
         {#if href}
@@ -189,7 +201,7 @@
       <div class="events">
         {#each groups as group}
           {#if group.reads && group.rows.length > 1}
-            <details class="group" open={!collapseReads}>
+            <details class="group" open={!collapseReads || group.rows.some(item=>item.run+':'+item.id===activity.selected)}>
               <summary><Files size={17}/><span class="name">{group.rows.length} workspace reads</span><ChevronRight class="arrow" size={15}/></summary>
               {#each group.rows as item}{@render entry(item)}{/each}
             </details>

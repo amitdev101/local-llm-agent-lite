@@ -1,6 +1,6 @@
 # Fieldwork · Local chat
 
-This directory contains the default browser client. The [standalone client](../frontendStandalone/) serves the classic interface. The [agent integration plan](./agent-plan.md) describes the proposed next step beyond today's workspace tools.
+This directory contains the default browser client. Fieldwork includes [read-only Agent mode](#ask-agent-about-a-project) for questions about a local project. The [standalone client](../frontendStandalone/) serves the classic interface.
 
 ## Run with a local model
 
@@ -21,7 +21,22 @@ The launcher reuses a working Python environment. If dependencies are missing, i
 3. Send with Enter. Shift+Enter inserts a line break. **Tune response** opens system instructions, sampling controls, supported thinking options and the Ctrl/Cmd+Enter preference. **Context** estimates prompt size while the model is idle.
 4. Enter a follow-up during generation to queue it. **Stop** or Ctrl/Cmd+Shift+X stops the current reply and pauses the queue. **Retry** reuses the last interrupted prompt. **Resume queue** restarts pending prompts with the model captured when you queued them.
 
-The two clients use the same server, saved chats, model and load settings. Opening Fieldwork automatically loads a saved model if it is still available and the server allows it. Manual unload suppresses this until the server restarts. One generation can run at a time. Stop checks the active chat first, but the backend stop endpoint is global.
+The two clients use the same server, saved chats, model and load settings. Opening Fieldwork automatically loads a saved model if it is still available and the server allows it. Manual unload suppresses this until the server restarts. One generation can run at a time. Only the tab that started an Agent run can stop it with the Stop button.
+
+### Ask Agent about a project
+
+1. Load a local model. Open the **Chat** menu beside the model picker and select **Agent**.
+2. Click **Choose folder**, enter your project folder, then select **Check folder**. Confirm the resolved path and select **Use workspace**.
+3. Ask a specific question, such as “Where does this project validate a model path? Cite the lines that handle a missing file.” Send the task and follow the file reads in **Activity**.
+4. Select a file and line range below the answer to inspect the excerpt the model read. **Back to Chat** keeps the model loaded. **Edit task** lets you revise the question before sending a new run.
+
+Agent can list, search and read files in the selected project. It cannot edit files, run checks or execute shell commands. A citation confirms which lines the model read. Check the excerpt to judge its conclusion. If the model cannot provide a valid source, try naming a file or narrowing the question.
+
+Each task starts with the text in the composer. Include any context you need, or use **Start from plan** to prepare an editable draft. Agent skips prior turns, attachments, web search and the chat queue. **Stop** ends the current run. If the connection drops, Fieldwork checks for a saved result without resending the task.
+
+Agent has a two-minute time limit. When the model's template supports a thinking switch, Agent turns thinking off for its own calls. Chat keeps your settings. The [local model pilot](./agent-plan.md#stage-3-local-model-pilot) covers Qwen3 and two LFM3 variants.
+
+The conversation keeps the question, answer, file locations and activity summaries. Live excerpts and folder access expire on reload. Reconnect the folder and send a new task to read the files again. The [integration plan](./agent-plan.md) covers the runtime and verification checks.
 
 Use Ctrl/Cmd+K to find chats by title. Pin a chat in its header. [Compare all four themes](../../README.md#fieldwork-themes) or open **Settings** to switch between Default, ChatGPT, Claude and GitHub Copilot. Drafts, appearance and per-chat response edits stay in this browser. Queues survive a refresh within the same tab. The server stores submitted messages. Fieldwork asks before repeating a saved web search on Retry or Resume.
 
@@ -163,7 +178,7 @@ The benchmark writes `test-results/performance.json`. Use `--quick --client fiel
 The stream, highlighting and appearance tests use Node 24 and the installed frontend dependencies.
 
 ```powershell
-node --experimental-transform-types --test scripts/live_stream.test.mjs scripts/highlighting.test.mjs scripts/appearance.test.mjs
+node --experimental-transform-types --test scripts/live_stream.test.mjs scripts/agent_stream.test.mjs scripts/highlighting.test.mjs scripts/appearance.test.mjs
 ```
 
 From this folder, use the repository environment with Playwright and Edge. The first command exercises FastAPI with deterministic inference. The second uses a temporary copy of a real model and needs enough free disk space for it. Substitute an installed filename as needed.
@@ -196,6 +211,17 @@ The coding checks use a disposable Python project. The deterministic run exercis
 ```powershell
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_coding.py --screenshots
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_coding.py --gguf '..\..\models\Qwen3-1.7B-Q8_0.gguf'
+```
+
+### Agent verification
+
+The Agent check uses a temporary project with a random error code and a decoy file. It verifies the answer, source lines, saved history, unchanged files and a follow-up Chat turn on the same model. The scripted run also checks cancellation, duplicate submissions and recovery after a dropped response. Each optional native run needs room for a temporary copy of its GGUF. Run the models one at a time. The `PILOT_REPORT` line includes settings, timings, tool outcomes and peak worker memory on Windows. A failed run reports which phase it reached.
+
+```powershell
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent.py --screenshots
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent.py --gguf '..\..\models\Qwen3-1.7B-Q8_0.gguf'
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent.py --gguf '..\..\models\LFM3-1.7B-Q4_K_M.gguf'
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent.py --gguf '..\..\models\LFM3-1.7B-Q6_K.gguf'
 ```
 
 ## Offline smoke tests

@@ -114,12 +114,17 @@ class EventStore:
         model: str,
         session_id: str | None = None,
         run_id: str | None = None,
+        private: bool = False,
     ) -> None:
         self.paths = paths
         self.workspace = workspace.resolve()
         self.model = model
         self.session_id = session_id or new_id("session")
         self.run_id = run_id or new_id("run")
+        for identifier in (self.session_id, self.run_id):
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", identifier):
+                raise ValueError("Invalid event store identifier.")
+        self.private = private
         self.sequence = 0
         self.parent_event_id: str | None = None
         self._lock = threading.Lock()
@@ -149,7 +154,7 @@ class EventStore:
                 "workspace": str(self.workspace),
                 "model": self.model,
                 "step": step,
-                "payload": redact(payload or {}),
+                "payload": {} if self.private else redact(payload or {}),
             }
             line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
             critical = event_type in CRITICAL_EVENTS
@@ -179,6 +184,8 @@ class EventStore:
                 os.fsync(handle.fileno())
 
     def archive_messages(self, messages: list[dict[str, str]], reason: str) -> Path:
+        if self.private:
+            raise ValueError("Private runs cannot archive messages.")
         directory = self.paths.archives / self.run_id
         directory.mkdir(parents=True, exist_ok=True)
         target = directory / f"context-{self.sequence + 1:06d}.txt"

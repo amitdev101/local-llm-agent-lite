@@ -168,3 +168,19 @@
   .live .sheet.sheet-workspace {top:2dvh;max-height:96dvh;padding:15px;font-size:15px}
   .live .sheet.comparison {width:100vw;min-height:100dvh;top:0;border:none;border-radius:0;padding:14px}
 }
+
+.live .mode-picker {
+  flex:none; color:var(--text); background:var(--side); border:1px solid var(--line);
+  border-radius:var(--radius); font:600 14px 'Source Sans',system-ui,sans-serif;
+  min-height:32px; padding:3px 5px; cursor:pointer
+}
+.live .mode-picker:disabled {opacity:.8; cursor:default}
+.live .mode-picker:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.live .assistant .agent-source {
+  display:inline-flex; gap:6px; margin:6px 6px 0 0; padding:5px 9px; min-height:32px;
+  font-size:14px; border:1px solid var(--line); color:var(--accent); background:var(--side);
+  border-radius:var(--radius); max-width:100%; white-space:nowrap
+}
+.live .agent-source span {font-family:var(--mono); font-size:13px; overflow:hidden; text-overflow:ellipsis}
+.live .assistant .agent-source:hover {background:var(--tint)}
+@media(pointer:coarse){.live .mode-picker,.live .assistant .agent-source {min-height:44px}}

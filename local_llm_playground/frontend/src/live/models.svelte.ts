@@ -30,6 +30,7 @@ export type Status = Thinking & {
   status: 'not_loaded' | 'loading' | 'unloading' | 'error' | 'ready' | 'generating'
   model_path: string
   active_chat_id: string | null
+  agent?: {version:number; access:string; model_instance_id:string|null; active_run_id:string|null}
   loaded_settings: Partial<LoadSettings & { model_path: string }>
   error: string
   auto_load_suppressed: boolean

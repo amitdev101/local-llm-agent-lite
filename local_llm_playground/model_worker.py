@@ -7,12 +7,12 @@ from contextlib import closing
 import psutil
 
 
-def lfm_chat_formatter(model):
+def thinking_chat_formatter(model):
     from llama_cpp.llama_chat_format import Jinja2ChatFormatter
 
     template = model.metadata.get("tokenizer.chat_template", "")
     if "enable_thinking" not in template:
-        raise ValueError("Use an LFM3 GGUF with Liquid AI's Thinking chat template.")
+        raise ValueError("The loaded GGUF template does not support the thinking switch.")
     bos, eos = model.token_bos(), model.token_eos()
     return Jinja2ChatFormatter(
         template=template,
@@ -22,7 +22,7 @@ def lfm_chat_formatter(model):
     )
 
 
-def lfm_chat_completion(model, formatter, enable_thinking, **request):
+def thinking_chat_completion(model, formatter, enable_thinking, **request):
     from llama_cpp.llama_chat_format import chat_formatter_to_chat_completion_handler
 
     starts_inside_thinking = False
@@ -66,7 +66,11 @@ def _serve(connection, settings, parent_pid, parent_created):
         from llama_cpp import Llama
         model = Llama(**settings)
         formatter = None
-        connection.send(("ready", None))
+        metadata = dict(getattr(model, "metadata", {}) or {})
+        profile = {key: str(metadata.get(key, ""))[:65536] for key in
+                   ("general.architecture", "general.name", "general.file_type", "tokenizer.chat_template")}
+        profile["template_thinking_supported"] = "enable_thinking" in profile["tokenizer.chat_template"]
+        connection.send(("ready", profile))
         while True:
             operation, value = connection.recv()
             try:
@@ -78,8 +82,8 @@ def _serve(connection, settings, parent_pid, parent_created):
                         chunks = model.create_chat_completion(**value)
                     else:
                         if formatter is None:
-                            formatter = lfm_chat_formatter(model)
-                        chunks = lfm_chat_completion(model, formatter, template_thinking, **value)
+                            formatter = thinking_chat_formatter(model)
+                        chunks = thinking_chat_completion(model, formatter, template_thinking, **value)
                     try:
                         for chunk in chunks:
                             connection.send(("chunk", chunk))
@@ -143,9 +147,10 @@ class ProcessModel:
         return kind, value
 
     def wait_ready(self):
-        kind, _ = self._receive()
+        kind, profile = self._receive()
         if kind != "ready":
             raise RuntimeError("The model worker did not finish loading")
+        self.metadata = profile if isinstance(profile, dict) else {}
 
     def tokenize(self, value):
         self.connection.send(("tokenize", value))

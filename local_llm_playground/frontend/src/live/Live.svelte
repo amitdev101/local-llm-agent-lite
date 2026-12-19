@@ -59,7 +59,7 @@
   let color = $derived(prefs.custom[prefs.theme]?.[dark?'dark':'light'] ?? theme.colors[prefs.accents[prefs.theme]][dark?2:1])
   let active = $derived(session.active)
   let busy = $derived(session.busy)
-  let queued = $derived(busy || active.queue.length > 0)
+  let queued = $derived(!active.agentMode && (busy || active.queue.length > 0))
   let elsewhere = $derived(session.runningId && !session.current)
   let pinned = $derived(session.chats.find(c=>c.id===active.id)?.pinned)
   let width = $state(window.innerWidth)
@@ -99,7 +99,8 @@
   let previewFile = $state<Attachment>()
   let dragging=$state(false)
   let dragDepth=0
-  let canSubmit=$derived(session.canSend && !!(active.draft.trim() || active.files.length) && !active.missing)
+  let canSubmit=$derived(session.canSend && !!(active.draft.trim() || active.files.length) && !active.missing &&
+    !(active.agentMode && (busy || active.queue.length || models.status.agent?.version!==1)))
   let librarySheet=$derived(['downloads','prompts','chatLibrary','search','manage'].includes(sheet))
   let savedAnswer=$derived(active.messages.find(m=>m.id===selectedAnswer)?.bookmarked)
   let toast = $state('')
@@ -232,11 +233,20 @@
     }
   }
   function closeActivity() {
+    active.activity.selected=''
     if (open && sheet==='activity') dismiss()
     panel=null
   }
   function focusDraft() {
     tick().then(()=>{composer.focus();composer.setSelectionRange(composer.value.length,composer.value.length)})
+  }
+  function chooseMode(value:string) {
+    const draft = active.draft
+    active.agentMode = value==='agent'
+    if (value==='plan' && !active.planning) active.edit(planPrompt+draft,true)
+    else active.edit(active.planning && value!=='plan' && draft.startsWith(planPrompt)
+      ? draft.slice(planPrompt.length) : draft,value==='plan')
+    active.error=''
   }
   function addNote(text:string) {
     active.edit([active.draft,text].filter(Boolean).join('\n\n'))
@@ -285,7 +295,7 @@
     if (fromComposer) active.edit('')
     if (id==='plan') {
       if (open) dismiss()
-      active.edit(active.planning?active.draft:planPrompt+active.draft,true)
+      active.agentMode=false; active.edit(active.planning?active.draft:planPrompt+active.draft,true)
       focusDraft()
     } else if (id==='focus') {
       if (open) dismiss()
@@ -428,7 +438,8 @@
     const path=t.loaded && session.ready && !session.current && models.ready && !(open && sheet==='model')
       ? models.status.model_path : ''
     const draft=path?t.composed:''
-    untrack(()=>session.schedulePreview(t,draft,settings,path,workspace,planning))
+    if (!t.agentMode) untrack(()=>session.schedulePreview(t,draft,settings,path,workspace,planning))
+    else session.clearPreview()
   })
   // Another tab or a refresh can leave an active reply without a local reader.
   $effect(()=>{
@@ -544,8 +555,31 @@
   </div>
 {/snippet}
 
+{#snippet modePicker()}
+  <select class="mode-picker" aria-label="Mode" disabled={busy || starting}
+    value={active.agentMode?'agent':active.planning?'plan':'chat'} onchange={e=>chooseMode(e.currentTarget.value)}>
+    <option value="chat">Chat</option>
+    <option value="plan">Plan</option>
+    {#if models.status.agent?.version===1 || active.agentMode}
+      <option value="agent" disabled={models.status.agent?.version!==1}>Agent</option>
+    {/if}
+  </select>
+{/snippet}
+
 {#snippet latestActions(t:Thread)}
-  {#if t.last && !session.runningId && t.loaded && !t.loading}
+  {#if t.last?.mode==='agent' && !session.runningId && t.loaded && !t.loading}
+    {#if t.agentMode}
+      <button class="row continue" onclick={()=>{chooseMode('chat');focusDraft()}}>
+        <MessageSquare size={14}/> Back to Chat
+      </button>
+    {/if}
+    {#if models.status.agent?.version===1 && !t.draft && t.last.request?.message}
+      <button class="row continue" onclick={()=>{chooseMode('agent');t.edit(t.last?.request?.message ?? '',false);focusDraft()}}>
+        <Pencil size={14}/> Edit task
+      </button>
+    {/if}
+  {/if}
+  {#if t.last && t.last.mode!=='agent' && !session.runningId && t.loaded && !t.loading}
     {#if t.last.type==='user' || t.last.status!=='complete'}
       <button class="row retry" disabled={!session.canSend} onclick={()=>session.retry(t)}>
         <RotateCcw size={14}/>{t.last.type==='user'?'Resume':'Retry'}
@@ -559,6 +593,13 @@
       <button class="row continue" disabled={!session.canSend} onclick={()=>session.continueChat(t)}>
         <Play size={13}/> Continue
       </button>
+      {#if models.status.agent?.version===1 && !t.draft && t.last.request_id && read('plan.'+t.id+'.'+t.last.request_id)===true}
+        <button class="row continue" onclick={()=>{
+          chooseMode('agent')
+          t.edit(splitThinking(t.last?.content ?? '').answer,false)
+          focusDraft()
+        }}><ListChecks size={14}/> Start from plan</button>
+      {/if}
     {/if}
   {/if}
 {/snippet}
@@ -566,7 +607,7 @@
 {#snippet activityView(t:Thread)}
   {#key t.id}
     <Activity activity={t.activity} chatId={t.id} prompt={t.messages.findLast(m=>m.type==='user')?.content || ''}
-      collapseReads={prefs.collapseReads}
+      collapseReads={prefs.collapseReads} syntaxHighlighting={prefs.syntaxHighlighting}
       busy={!!session.runningId || models.busy || models.offline || t.loading}
       note={addNote} close={closeActivity} refresh={()=>session.fetchThread(t)}
       revise={()=>{closeActivity();focusDraft()}}/>
@@ -638,21 +679,31 @@
             {:else}
               {@const calls=m.status==='streaming' ? active.activity.items.filter(i=>i.run===m.id) : m.tool_activity}
               <article class="assistant" data-message-id={m.id}>
-                {@render author(m.metrics?.model)}
+                {@render author(m.mode==='agent'?'Agent':m.metrics?.model)}
                 {#if m.bookmarked}<div class="saved-answer"><Bookmark size={13} fill="currentColor"/>Bookmarked</div>{/if}
                 {#if calls?.length}
                   <button class="row call-log" onclick={openActivity}>
                     <SquareTerminal size={16}/>{actionSummary(calls)}
                     <ChevronRight size={14}/>
                   </button>
-                {:else if m.status==='streaming' && !m.content}
+                {/if}
+                {#if m.status==='streaming' && m.mode==='agent'}
+                  <div class="working"><LoaderCircle class="spin" size={15}/> {session.stateText}</div>
+                {:else if !calls?.length && m.status==='streaming' && !m.content}
                   <div class="working"><LoaderCircle class="spin" size={15}/> Waiting for first token…</div>
                 {/if}
                 {#if m.content || m.status!=='streaming'}
                   <Answer content={m.content} streaming={m.status==='streaming'} metrics={m.metrics} {copy}
                     syntaxHighlighting={prefs.syntaxHighlighting}
-                    actions={m.status==='complete'?()=>answerActions(m.id):undefined}/>
+                    actions={m.status==='complete' && m.mode!=='agent'?()=>answerActions(m.id):undefined}/>
                 {/if}
+                {#each m.references ?? [] as ref}
+                  {@const available=active.activity.items.some(item=>item.run===m.id && item.id===ref.action_id && item.output)}
+                  <button class="row agent-source" title={available?'Show source excerpt':'Show saved source location'}
+                    onclick={()=>{active.activity.selected=m.id+":"+ref.action_id;openActivity()}}>
+                    <FileText size={14}/><span>{ref.path}</span> · {ref.start_line}–{ref.end_line}<ChevronRight size={14}/>
+                  </button>
+                {/each}
                 {#if m.status==='interrupted' || m.status==='error'}
                   <p class="interruption">{m.error || (m.interruption_reason==='stopped'?'Response stopped':'Response interrupted')}</p>
                 {/if}
@@ -741,12 +792,16 @@
             {/each}
           </div>
         {/if}
-        {#if active.workspace || active.planning}
+        {#if width<950 || active.workspace || active.planning || active.agentMode}
           <div class="access">
+            {#if width<950}{@render modePicker()}{/if}
+            {#if active.agentMode && !active.workspace}
+              <button class="row" onclick={()=>show('workspace')}><FolderOpen size={15}/>Choose folder · Read only</button>
+            {/if}
             {#if active.workspace}
               <button class="row" aria-label="Workspace access" title={active.workspace.path} onclick={()=>show('workspace')}>
                 <FolderOpen size={15}/><strong>{folderName(active.workspace.path)}</strong>
-                <span>{active.planning||!active.workspace.allow_changes?'Read only':'Ask before changes'}</span><ChevronDown size={14}/>
+                <span>{active.agentMode||active.planning||!active.workspace.allow_changes?'Read only':'Ask before changes'}</span><ChevronDown size={14}/>
               </button>
             {/if}
             {#if active.planning}
@@ -774,7 +829,7 @@
           {#if active.missing}<p class="info" role="alert">Reattach or remove missing files before sending.</p>{/if}
         {/if}
         <div class="draftEditor">
-        <textarea aria-label="Message" placeholder={queued?'Queue a follow-up…':active.messages.length?'Ask a follow-up…':'Ask anything…'} rows="1" bind:this={composer} value={active.draft} oninput={e=>{
+        <textarea aria-label="Message" placeholder={active.agentMode?'Ask about this project…':queued?'Queue a follow-up…':active.messages.length?'Ask a follow-up…':'Ask anything…'} rows="1" bind:this={composer} value={active.draft} oninput={e=>{
           active.edit(e.currentTarget.value)
           slash=active.draft.startsWith('/')
           highlighted=0
@@ -784,6 +839,7 @@
         </div>
         <div class="controls">
           <button class="icon insert" aria-label="Add" title="Add files, search, prompts or tools" onclick={()=>show('add')}><Plus size={17}/></button>
+          {#if width>=950}{@render modePicker()}{/if}
           <button class="row model" aria-label="Local models" title={models.status.model_path || 'Local models'} onclick={()=>show('model')}>
             <Cpu size={16}/><span>{modelLabel}</span><ChevronDown size={14}/>
           </button>
@@ -902,7 +958,7 @@
             <button class="row primary" onclick={()=>{active.setSearch(webQuery.trim());dismiss();focusDraft()}}>Use search</button>
           </div>
         {:else if sheet==='workspace'}
-          <Workspace current={active.workspace} planning={active.planning} save={value=>{
+          <Workspace current={active.workspace} planning={active.planning} agent={active.agentMode} save={value=>{
             active.workspace=value
             dismiss()
             focusDraft()

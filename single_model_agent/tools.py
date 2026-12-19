@@ -401,24 +401,51 @@ class ToolRegistry:
             root = self.workspace.resolve(str(args.get("path", ".")))
         except ValueError as error:
             return ToolResult("REJECTED", str(error))
-        candidates = [root] if root.is_file() else (path for path in root.rglob("*") if path.is_file())
+        def candidates_in_tree():
+            if root.is_file():
+                yield root
+                return
+            for current, directories, files in os.walk(root, followlinks=False):
+                # Yield for every directory, including empty ones, so cancellation
+                # is observed even when traversal produces no file candidates.
+                yield None
+                current_path = Path(current)
+                visible_directories = []
+                for name in directories:
+                    if cancel.is_set():
+                        return
+                    if self.workspace.visible(current_path / name):
+                        visible_directories.append(name)
+                directories[:] = visible_directories
+                for name in files:
+                    yield current_path / name
+        candidates = candidates_in_tree()
         matches: list[str] = []
         scanned = 0
         for path in candidates:
             if cancel.is_set():
                 return ToolResult("CANCELLED", "File search cancelled.")
-            if not self.workspace.visible(path) or self._sensitive(path) or path.suffix.casefold() not in TEXT_EXTENSIONS:
+            if path is None:
                 continue
             try:
-                if path.stat().st_size > MAX_FILE_BYTES:
+                target = path.resolve(strict=True)
+                if (not self.workspace.visible(target) or self._sensitive(path) or self._sensitive(target)
+                        or path.suffix.casefold() not in TEXT_EXTENSIONS
+                        or target.suffix.casefold() not in TEXT_EXTENSIONS):
                     continue
-                text = path.read_text(encoding="utf-8")
+                with target.open("rb") as source:
+                    raw = source.read(MAX_FILE_BYTES + 1)
+                if len(raw) > MAX_FILE_BYTES:
+                    continue
+                text = raw.decode("utf-8")
             except (OSError, UnicodeError):
                 continue
             scanned += 1
             if scanned > 10_000:
                 break
             for number, line in enumerate(text.splitlines(), 1):
+                if cancel.is_set():
+                    return ToolResult("CANCELLED", "File search cancelled.")
                 if query in line:
                     snippet = line.strip()
                     if len(snippet) > 240:
@@ -426,9 +453,11 @@ class ToolRegistry:
                     matches.append(f"{self.workspace.relative(path)}:{number}: {snippet}")
                     if len(matches) >= MAX_SEARCH_MATCHES:
                         return ToolResult("OK", "\n".join(matches) + "\n<search truncated>")
+        if cancel.is_set():
+            return ToolResult("CANCELLED", "File search cancelled.")
         return ToolResult("OK", "\n".join(matches) if matches else "<no matches>")
 
-    def _read_file(self, args: dict[str, Any], *_: Any) -> ToolResult:
+    def _read_file(self, args: dict[str, Any], cancel: Event, *_: Any) -> ToolResult:
         try:
             path = self.workspace.resolve(str(args["path"]), file_required=True)
         except ValueError as error:
@@ -442,12 +471,24 @@ class ToolRegistry:
         if path.stat().st_size > MAX_FILE_BYTES:
             return ToolResult("REJECTED", f"File exceeds {MAX_FILE_BYTES} bytes.")
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            with path.open("rb") as source:
+                raw = source.read(MAX_FILE_BYTES + 1)
+            if cancel.is_set():
+                return ToolResult("CANCELLED", "File read cancelled.")
+            if len(raw) > MAX_FILE_BYTES:
+                return ToolResult("REJECTED", f"File exceeds {MAX_FILE_BYTES} bytes.")
+            lines = raw.decode("utf-8").splitlines()
         except UnicodeError:
             return ToolResult("REJECTED", "Only UTF-8 text files can be read.")
         selected = lines[start - 1:end]
         content = "\n".join(f"{start + index}: {line}" for index, line in enumerate(selected))
-        return ToolResult("OK", bounded(content or "<empty range>"))
+        output = bounded(content or "<empty range>")
+        metadata = {}
+        if selected and any(line.strip() for line in selected) and output == content:
+            metadata = {"path": self.workspace.relative(path), "start_line": start,
+                        "end_line": start + len(selected) - 1,
+                        "fingerprint": sha256_bytes(raw)}
+        return ToolResult("OK", output, metadata=metadata)
 
     def _edit_preview(self, args: dict[str, Any]) -> str:
         operation = str(args["operation"])
