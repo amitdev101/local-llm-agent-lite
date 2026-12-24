@@ -257,12 +257,23 @@ def main():
                 assert len([url for url in calls if url.endswith('/decisions')]) == decisions_before
                 button(page, 'Review action').click()
                 expect(preview).to_contain_text('value = 2')
+                button(page, 'Back to chat').click()
+                button(page, 'Raw logs').click()
+                logs = page.get_by_role('dialog', name='Raw logs', exact=True)
+                expect(logs).to_contain_text('Waiting for approval')
+                logs.get_by_role('button', name='Approval needed', exact=False).click()
+                expect(preview).to_contain_text('value = 2')
+                assert len([url for url in calls if url.endswith('/decisions')]) == decisions_before
                 with page.expect_response('**/agent/runs/*/decisions') as decline:
                     button(page, 'Decline').click()
                 assert decline.value.ok and decline.value.request.post_data_json['approved'] is False
                 expect(button(page, 'Stop reply')).to_be_hidden(timeout=120000)
                 assert target.read_text(encoding='utf-8') == BEFORE
                 assert len([url for url in calls if url.endswith('/decisions')]) == decisions_before + 1
+                button(page, 'Back to chat').click()
+                button(page, 'Raw logs').click()
+                expect(logs).to_contain_text('did not receive approval')
+                assert decline.value.request.post_data_json['control_token'] not in logs.inner_text()
                 assert backend.runtime.llm is worker
                 print('PASS mobile review stays pending on Enter and close, then declines without writing')
             finally:

@@ -70,6 +70,14 @@ Recovery is available on the latest turn of the original chat for edit-enabled r
 
 ### Find Agent logs
 
+In **Agent** mode, open **Raw logs** beside **Activity**. You can watch output arrive while the model is working or open the dialog afterward. Each entry shows the time and step. Follow a proposed answer through verification, see why it was rejected, or check which file lines the agent used. Some local models also stream a separate reasoning field. Treat these drafts as unverified. The final reply appears in chat, and approvals stay in **Activity**.
+
+Scroll up to pause automatic scrolling and choose **Follow latest** to resume. Use the run selector to revisit up to five runs per chat in this tab. **Copy logs** copies the selected run, which may contain private project data. **Clear** removes that run's logs. During a run, it clears the entries so far and keeps listening. Long runs show a notice if entries are omitted.
+
+Reloading clears the raw logs. They are kept in memory and excluded from chat history, backups and the daily log files.
+
+#### Daily files
+
 Open `single_model_agent/single_model_agent_data/logs/` and choose today’s date. Browser and terminal Agent runs share this folder by default. Filenames start with local time in hours, minutes, seconds and milliseconds. The run ID pairs each readable timeline with its JSONL events. Runs crossing midnight continue in the next day’s folder. Paths below are relative to the repository root.
 
 | What to inspect | Location |
@@ -80,7 +88,7 @@ Open `single_model_agent/single_model_agent_data/logs/` and choose today’s dat
 | Browser recovery records | `local_llm_playground/data/agent/runs/<run-id>.jsonl` |
 | Browser chat transcripts | `local_llm_playground/data/chats/<chat-id>.jsonl` |
 
-Browser Agent diagnostics include step numbers, timing, tool names and outcomes. Open **Activity** for the live results. The logs omit prompts, model output and file contents. Event timestamps in JSONL use UTC. Terminal logs may contain project text. Use `--data-dir` to put terminal logs under a custom runtime directory.
+Daily browser Agent diagnostics include step numbers, timing, tool names and outcomes. They omit prompts, model output and file contents. Event timestamps in JSONL use UTC. Terminal logs may contain project text. Use `--data-dir` to put terminal logs under a custom runtime directory.
 
 From PowerShell at the repository root, follow the most recently updated Agent log with
 

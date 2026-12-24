@@ -108,6 +108,15 @@
 .live .history-search {color:var(--muted);padding-inline:12px}
 .live .inspector,.live .sheet.activity {height:100dvh;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:var(--surface);flex-shrink:0}
 .live .sheet.activity {width:100vw;inset:0;transform:none;max-height:100dvh;padding:0;border:none;border-radius:0}
+.live .sheet.raw-logs {width:min(860px,96vw);top:6dvh;height:88dvh;max-height:88dvh;overflow:hidden;padding:0}
+.live .sheet.raw-logs .close-logs {position:absolute;right:12px;top:12px}
+.live .bar .log-trigger.recording {position:relative;color:var(--accent);background:var(--tint)}
+.live .bar .log-trigger.recording::after {content:'';position:absolute;top:4px;right:4px;border-radius:50%;background:var(--accent);height:6px;width:6px}
+@media(max-width:540px){
+  .live .sheet.raw-logs {width:100vw;top:0;height:100dvh;max-height:100dvh;border:0;border-radius:0}
+  .live .bar:has(.log-trigger) {gap:3px;padding-inline:6px}
+  .live .bar:has(.log-trigger) .status {flex:0 1 auto;min-width:0;overflow:hidden}
+}
 .live .sheet.comparison {width:min(1100px,96vw);max-height:92dvh;top:4dvh}
 .live .sheet.comparison:has(.compact) {width:min(724px,96vw)}
 .live .sheet.commands {width:min(560px,96vw);top:9dvh;max-height:82dvh}

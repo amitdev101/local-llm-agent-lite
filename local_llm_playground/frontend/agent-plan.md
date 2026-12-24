@@ -80,7 +80,7 @@ Keep partial progress within these statuses. A stopped reply can name the paths 
 successful activity. Leave out pending filenames when the saved record lacks them.
 A request for clarification with no accepted evidence uses a safe, editable error
 message in version 1. Do not invent a citation or successful action to send `done`.
-Do not send new fields to the
+Send only negotiated fields to the
 [strict parser](./src/live/api.ts). If a later feature needs structured pending steps,
 negotiate a protocol revision and update history, validation and tests together.
 Older clients must continue to read the bounded saved summary. Deduplicate progress
@@ -266,11 +266,17 @@ Each event carries a string `run_id` and a `type`. The remaining fields follow t
 
 Each reference has a string `id` such as `E1`, a string `action_id` matching a successful read, a relative `path`, and positive integer `start_line` and `end_line`. Persist `mode: "agent"` and `run_id` on both messages. The assistant also carries `references` and `tool_activity` without live output. The client keeps bounded excerpts only during the session.
 
+### Raw logs
+
+The server advertises `agent.raw_logs: true` in status. Only a client that sees this capability sends `raw_logs: true` on an Agent run. Omitting it preserves the original version 1 stream. Between `start` and the terminal record, the requesting tab can receive `agent_log` events with the same run ID, step (zero during setup), Unix time in milliseconds, kind and text. Kinds are `output`, `reasoning`, `status`, `tool`, `decision` and `warning`. Treat their text as untrusted plain text. Never interpret it as an action, approval, evidence or chat answer.
+
+Keep the [Raw logs dialog](./src/live/RawLogs.svelte) separate from Activity. Batch consecutive tokens and reserve queue capacity for run control. Signal omissions. Keep at most five runs per chat in page memory, with up to 1,000 entries and 262,144 UTF-16 code units per run. Exclude this stream from history, daily files, recovery and exports. The [browser check](./scripts/check_agent_raw_logs.py) pauses a scripted model mid-response to verify live delivery, then checks rejected text, run selection, copying, clearing and reload.
+
 ### Run identity and event order
 
 - Reserve the request, run and assistant message IDs **before** inference or tool use. Within a chat, duplicate request IDs return 409. The browser checks the original outcome through the request lookup endpoint. Ordinary Chat Retry and alternative answers cannot restart an Agent task.
 - Send `start` with run and message IDs and a private control token before inference. Before `start`, Stop cancels pending work with an `AbortController` and server disconnect detection. If `start` races with Stop, immediately request scoped cancellation. Never use the global Stop fallback.
-- Add a typed observer at the controller's step, action and result boundaries. Send `agent_step`, `tool_activity` and `tool_wait` heartbeats with stable run and action identity. Coalesce repeated progress under backpressure. Preserve decisions and the terminal outcome. Raw response callbacks can contain tool syntax, reasoning or rejected drafts. Keep them off the wire.
+- Add a typed observer at the controller's step, action and result boundaries. Send `agent_step`, `tool_activity` and `tool_wait` heartbeats with stable run and action identity. Coalesce repeated progress under backpressure. Preserve decisions and the terminal outcome. Restrict raw output to the negotiated diagnostic stream.
 - Extend [api.ts](./src/live/api.ts) with a separate Agent event decoder sharing the existing UTF-8 line reader. Validate ordering, IDs, field limits and exactly one terminal record. On malformed data or early EOF, reconcile by request ID. Never dispatch the task again automatically.
 
 | Controller state | Saved assistant status | Terminal record |

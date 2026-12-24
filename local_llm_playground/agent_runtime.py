@@ -24,7 +24,7 @@ def run_agent(runtime, workspace, task, *, data_dir, run_id, cancel_event=None,
               expected_model, expected_model_path, max_output_tokens=1024, temperature=None,
               sampling=None, seed=None, deadline_seconds=AGENT_DEADLINE_SECONDS, observer=None, reserved=False,
               allow_edits=False, allow_checks=False, review=None, resume_edits=None, logs_dir=None,
-              on_verified_edit=None):
+              on_verified_edit=None, on_log=None):
     """Reserve the model until controller cleanup; caller owns the fresh cancellation event."""
     cancel = cancel_event if cancel_event is not None else threading.Event()
     if not reserved and not runtime.generation_lock.acquire(blocking=False):
@@ -71,6 +71,7 @@ def run_agent(runtime, workspace, task, *, data_dir, run_id, cancel_event=None,
                                  allow_edits=allow_edits, allow_checks=allow_checks,
                                  resume_edits=resume_edits,
                                  on_verified_edit=on_verified_edit,
+                                 on_log=on_log,
                                  review=review_with_paused_deadline if review is not None else None)
         requirements = TaskRequirements(task, "read_only", requires_workspace_evidence=True)
         def watch_deadline():

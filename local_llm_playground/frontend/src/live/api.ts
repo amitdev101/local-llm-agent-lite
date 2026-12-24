@@ -90,8 +90,12 @@ export async function generate(chatId: string, body: unknown, onEvent: (event: S
 }
 
 export type AgentReference = {id:string; action_id:string; path:string; start_line:number; end_line:number}
+export type AgentLogEntry = {
+  step:number; time:number; kind:'output'|'reasoning'|'decision'|'tool'|'status'|'warning'; text:string
+}
 export type AgentEvent =
   | {type:'start'; run_id:string; message_id:string; control_token:string}
+  | ({type:'agent_log'; run_id:string} & AgentLogEntry)
   | {type:'agent_step'; run_id:string; step:number; max_steps:number; phase:string}
   | {type:'tool_activity'; run_id:string; id:string; name:string; status:string; target?:string; output?:string; fingerprint?:string}
   | {type:'tool_wait'; run_id:string}
@@ -109,6 +113,12 @@ function agentDecode(line:string):AgentEvent {
   const common=['type','run_id']
   switch(v.type) {
     case 'start': if (keys([...common,'message_id','control_token']) && agentString(v.message_id,256) && agentString(v.control_token,512)) return v; break
+    case 'agent_log':
+      if (keys([...common,'step','time','kind','text']) && Number.isSafeInteger(v.step) && v.step>=0 && v.step<=1000
+          && Number.isSafeInteger(v.time) && v.time>=0 && v.time<=8640000000000000
+          && ['output','reasoning','decision','tool','status','warning'].includes(v.kind)
+          && agentString(v.text,16384)) return v
+      break
     case 'agent_step': if (keys([...common,'step','max_steps','phase']) && Number.isSafeInteger(v.step) && Number.isSafeInteger(v.max_steps) && v.step>0 && v.step<=v.max_steps && v.max_steps<=1000 && agentString(v.phase,256)) return v; break
     case 'tool_wait': if (keys(common)) return v; break
     case 'tool_activity':
@@ -148,12 +158,14 @@ export async function agentGenerate(chatId:string, body:unknown, signal:AbortSig
   const response=await fetch('/api/chats/'+encodeURIComponent(chatId)+'/agent/runs', {method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal})
   if (!response.ok) throw new ApiError('Agent request failed',response.status)
   if (!response.body || !response.headers.get('content-type')?.includes('application/x-ndjson')) throw new Error('Missing Agent response stream.')
+  const rawLogs = (body as {raw_logs?:boolean} | null)?.raw_logs === true
   let run='', terminal=false, successfulReview=false
   const reads = new Map<string, {path:string; start:number; end:number}>()
   const approvals = new Map<string, string>()
   for await (const event of agentRecords(response.body)) {
     if (terminal || (!run && event.type!=='start') || (run && (event.type==='start' || event.run_id!==run))) throw new Error('Invalid Agent event order.')
     if (!run) run=event.run_id
+    if (event.type==='agent_log' && !rawLogs) throw new Error('Unexpected Agent logs.')
     if (event.type==='tool_activity') {
       if ((event.name==='edit_file' && !review.allow_edits) || (event.name==='run_check' && !review.allow_checks) || (event.status==='approval' && !['edit_file','run_check'].includes(event.name))) throw new Error('Unexpected Agent review action.')
       if (event.status==='approval') {

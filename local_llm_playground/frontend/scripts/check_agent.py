@@ -128,7 +128,8 @@ def check_read(page, backend, worker, marker, capture, calls, report=None):
         draft(page).press("Enter")
     assert run.value.ok, run.value.status
     body = run.value.request.post_data_json
-    assert set(body) == {"request_id", "task", "grant", "expected_model_path", "model_instance_id"}
+    assert set(body) == {"request_id", "task", "grant", "expected_model_path", "model_instance_id", "raw_logs"}
+    assert body["raw_logs"] is True
     assert body["task"] == QUESTION
     reply = page.locator(".transcript .assistant .prose").last
     expect(button(page, "Stop reply")).to_be_hidden(timeout=150_000)
@@ -162,6 +163,15 @@ def check_read(page, backend, worker, marker, capture, calls, report=None):
     assert body["grant"] not in saved and "control_token" not in saved
     assert not any(url.endswith("/generate") for url in calls)
     assert backend.runtime.llm is worker
+    button(page, "Raw logs").click()
+    logs = page.get_by_role("dialog", name="Raw logs", exact=True)
+    expect(logs.locator('[data-kind="output"]').first).to_be_visible()
+    expect(logs).to_contain_text("read_file")
+    expect(logs).to_contain_text("Answer saved.")
+    assert body["grant"] not in logs.inner_text()
+    capture("raw-logs")
+    button(logs, "Close").click()
+    print("PASS raw model output, file tool and final status in Raw logs")
     source = page.locator(".transcript").get_by_role("button", name=re.compile(r"loader\.py")).last
     expect(source).to_be_visible()
     capture("answer")

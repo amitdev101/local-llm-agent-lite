@@ -7,7 +7,7 @@
     ChevronRight, RotateCcw, Palette, SlidersHorizontal, ExternalLink, Cpu, Check, BookOpen,
     FolderOpen, ListChecks, Minimize, Maximize, Columns2, SquareTerminal, Command as CommandIcon,
     GitBranch, ShieldAlert, Quote, Paperclip, Globe, Puzzle, Expand, Download, Library,
-    Ellipsis, Bookmark, BookmarkMinus, FileText, BookMarked
+    Ellipsis, Bookmark, BookmarkMinus, FileText, BookMarked, ScrollText
   } from '@lucide/svelte'
   import Mark from '../Mark.svelte'
   import AppearancePanel from './AppearancePanel.svelte'
@@ -28,6 +28,7 @@
   import { splitThinking } from './answer'
   import ResponseOptions from './ResponseOptions.svelte'
   import Activity from './ActivityPanel.svelte'
+  import RawLogs from './RawLogs.svelte'
   import Comparison from './Comparison.svelte'
   import Workspace from './Workspace.svelte'
   import Commands from './Commands.svelte'
@@ -45,7 +46,7 @@
   const titles = {
     search:'Search chats',settings:'Appearance',model:'Local models',response:'Response settings',
     context:'Context usage', queue:'Edit queued prompt', consent:'Repeat web search?', nav:'Conversations',
-    workspace:'Workspace', recovery:'Review changes', commands:'Commands', add:'Add', activity:'Workspace activity',
+    workspace:'Workspace', recovery:'Review changes', commands:'Commands', add:'Add', activity:'Workspace activity', 'raw-logs':'Raw logs',
     authorize:'Confirm workspace access', answer:'Answer actions', comparison:'Answers',
     chatLibrary:'Chat library', manage:'Manage chat', prompts:'Prompt library', downloads:'Get models',
     web:'Web search', addons:'Add-ons', expanded:'Expanded editor', files:'Attach files', file:'Attachment preview'
@@ -675,6 +676,12 @@
           <SquareTerminal size={17}/><span>Activity</span>
         </button>
       {/if}
+      {#if active.rawLogs.runs.length || (active.agentMode && models.status.agent?.raw_logs)}
+        <button class="row activity-trigger log-trigger" aria-label="Raw logs" aria-haspopup="dialog"
+          class:recording={active.rawLogs.runs[0]?.running} title="Agent raw logs" onclick={()=>show('raw-logs')}>
+          <ScrollText size={17}/><span>Raw logs</span>
+        </button>
+      {/if}
       <button class="row theme-trigger" bind:this={appearanceButton} aria-label="Appearance settings" title="Change theme" onclick={()=>show('settings')}><Palette size={17}/><span>{theme.name}</span></button>
     </header>
     <button class="skip-draft row" onclick={()=>composer.focus()}>Skip to message</button>
@@ -940,6 +947,10 @@
       {:else if sheet==='activity'}
         <Dialog.Title class="sr-only">Workspace activity</Dialog.Title>
         {@render activityView(active)}
+      {:else if sheet==='raw-logs'}
+        <Dialog.Title class="sr-only">Raw logs</Dialog.Title>
+        <button class="icon close-logs" aria-label="Close" onclick={dismiss}><X size={20}/></button>
+        <RawLogs logs={active.rawLogs} pending={!!pending} review={openActivity}/>
       {:else if sheet==='comparison'}
         <Dialog.Title class="sr-only">Answer comparison and alternatives</Dialog.Title>
         {#key active.id+':'+selectedAnswer+':'+mode}

@@ -213,6 +213,7 @@ class SingleModelAgent:
         review: Callable[[ReviewProposal], bool] | None = None,
         resume_edits=None,
         on_verified_edit: Callable[[str, str, str], None] | None = None,
+        on_log: StreamCallback | None = None,
     ) -> None:
         if config.mode not in {"ask", "auto", "dry-run"}:
             raise ValueError("mode must be ask, auto, or dry-run")
@@ -252,7 +253,18 @@ class SingleModelAgent:
             gpu_layers=config.gpu_layers,
             threads=config.threads,
         )
-        self.stream_callback = stream_callback or (lambda _kind, _text: None)
+        self.on_log = on_log
+        original_stream = stream_callback or (lambda _kind, _text: None)
+        log_kinds = {"response": "output", "reasoning": "reasoning", "tool_start": "tool",
+                     "tool_result": "tool", "waiting": "status", "status": "status"}
+
+        def stream(kind: str, text: str) -> None:
+            original_stream(kind, text)
+            mapped = log_kinds.get(kind)
+            if mapped:
+                self._log(mapped, text)
+
+        self.stream_callback = stream if on_log is not None else original_stream
         self.approval_callback = approval_callback
         self.session_id = new_id("session")
         self.history: list[dict[str, str]] = []
@@ -264,6 +276,14 @@ class SingleModelAgent:
         self.checks: dict[str, str] = {}
         self.evidence_tools: set[str] = set()
         self.requirements: TaskRequirements | None = None
+
+    def _log(self, kind: str, text: str) -> None:
+        if self.on_log is not None:
+            try:
+                self.on_log(kind, text)
+            except Exception:
+                # A disconnected activity consumer must not change agent behavior.
+                pass
 
     @property
     def read_only(self) -> bool:
@@ -387,6 +407,7 @@ class SingleModelAgent:
                 if self.cancel_event.is_set():
                     raise InterruptedError("Run cancelled before the next step.")
                 if targeted_read is not None:
+                    self._log("decision", "Reading a targeted range to verify the requested evidence.")
                     parsed, targeted_read = targeted_read, None
                 else:
                     self._compact_if_needed(store, profile.context_size, step)
@@ -458,6 +479,7 @@ class SingleModelAgent:
 
                     parsed = parse_response(response, profile.parser_name)
                 if isinstance(parsed, InvalidResponse):
+                    self._log("warning", f"Could not parse the model response. {parsed.reason[:500]}")
                     store.append("ParseFailed", asdict(parsed), step)
                     if recovery_attempt:
                         return self._end(
@@ -469,6 +491,7 @@ class SingleModelAgent:
                     if not format_retry_used and profile.thinking_control == "template_kwargs":
                         format_retry_used = True
                         format_retry_pending = True
+                        self._log("decision", "Retrying the response format without thinking.")
                         store.append("FormatRetryScheduled", {
                             "reason": parsed.reason,
                             "enable_thinking": False,
@@ -489,6 +512,7 @@ class SingleModelAgent:
                         {"role": "assistant", "content": parsed.raw_summary},
                         {"role": "user", "content": repair_message(parsed.reason)},
                     ])
+                    self._log("decision", "Requesting a corrected model response.")
                     continue
 
                 store.append("ActionParsed", {
@@ -498,11 +522,14 @@ class SingleModelAgent:
                     "argument_keys": sorted(parsed.arguments) if isinstance(parsed, ToolCall) else [],
                 }, step)
                 if isinstance(parsed, ToolCall):
+                    self._log("decision", f"Selected {parsed.name[:80]} ({parsed.source_format}).")
                     if self.browser_mode and parsed.name not in {"list_files", "search", "read_file", "finish"} | self.reviewed_tools:
+                        self._log("warning", "The requested action is disabled for this task.")
                         self.history.append({"role": "user", "content": repair_message("Action is disabled for this task.")})
                         continue
                     validation = tools.validate(parsed)
                     if not validation.valid:
+                        self._log("warning", f"Action rejected. {validation.reason[:500]}")
                         store.append("SchemaRejected", {"tool": parsed.name, "reason": validation.reason}, step)
                         fingerprint = self._fingerprint(parsed.name, validation.reason, parsed.arguments)
                         repeated_failure = repeated_failure + 1 if fingerprint == last_failure else 1
@@ -510,9 +537,11 @@ class SingleModelAgent:
                         if repeated_failure >= 2:
                             return self._end(store, RunState.FAILED, f"Repeated invalid action: {validation.reason}")
                         self.history.append({"role": "user", "content": repair_message(validation.reason)})
+                        self._log("decision", "Requesting a corrected action.")
                         continue
 
                 if isinstance(parsed, FinalMessage) or parsed.name == "finish":
+                    self._log("decision", "Checking the proposed final answer against the available evidence.")
                     direct = isinstance(parsed, FinalMessage)
                     answer = parsed.content if direct else str(parsed.arguments["message"])
                     if direct:
@@ -521,13 +550,17 @@ class SingleModelAgent:
                     if not direct or not accepted:
                         store.append("VerificationResult", {"status": "PASSED" if accepted else "REJECTED", "reason": reason}, step)
                     if accepted:
+                        self._log("decision", "Final answer verification passed.")
                         return self._end(store, RunState.COMPLETED, self._render_references(answer))
+                    self._log("warning", f"Final answer verification failed. {reason[:1].upper()}{reason[1:500]}.")
                     if self.browser_mode and (self.key_lookup or mentions_line(user_message) or mentions_line(answer)):
                         if lookup_repair_used or step == self.config.max_steps:
                             return self._key_failure(store) if self.key_lookup else self._line_failure(store)
                         lookup_repair_used = True
                     prefix = "Premature final response" if direct else "finish rejected"
                     self.history.append({"role": "user", "content": repair_message(f"{prefix}: {reason}")})
+                    if step < self.config.max_steps:
+                        self._log("decision", "Requesting more evidence or a corrected answer.")
                     continue
 
                 activity = {"type": "tool_activity", "id": str(step), "name": parsed.name, "status": "running"}
@@ -555,6 +588,7 @@ class SingleModelAgent:
                     prepared = tools.prepare_review(parsed, action_state) if reviewing and not unavailable else None
                     preview = prepared.preview if prepared else tools.preview(parsed)
                 except (OSError, RuntimeError, ValueError) as error:
+                    self._log("warning", "The requested action was rejected by the workspace policy.")
                     store.append("PolicyDenied", {"tool": parsed.name, "reason": str(error)}, step)
                     result = ToolResult("REJECTED", str(error))
                     self._show_tool_result(parsed, result, 0)
@@ -615,6 +649,7 @@ class SingleModelAgent:
                     repeated_failure = 0
                     last_failure = ""
                 if repeated_failure >= 2:
+                    self._log("warning", "Stopping after repeated tool failures without progress.")
                     return self._end(store, RunState.FAILED, f"Repeated no-progress failure: {result.content}")
 
                 if self.cancel_event.is_set():
@@ -623,6 +658,7 @@ class SingleModelAgent:
                     self.reference_number += 1
                     reference = f"E{self.reference_number}"
                     self.references[reference] = read
+                    self._log("decision", f"Recorded [{reference}] from {read.path}, lines {read.start_line}–{read.end_line}.")
                     result.content = f"[{reference}] {result.content}"
                 self._record_result(parsed, result, store, step)
                 self.history.append({"role": "user", "content": observation_message(parsed.name, result.status, self._active_text(result.content))})
@@ -643,6 +679,7 @@ class SingleModelAgent:
                     if self.cancel_event.is_set():
                         raise InterruptedError("Run cancelled during key verification.")
                     if decision.failure:
+                        self._log("warning", "The requested value could not be verified.")
                         return self._key_failure(store, decision.failure, decision.citations)
                     if decision.next_range:
                         start, end = decision.next_range
@@ -653,6 +690,7 @@ class SingleModelAgent:
                                                  "controller", "read matching assignments")
                         continue
                     self.cited_references = list(decision.citations)
+                    self._log("decision", "The requested value was verified.")
                     store.append("VerificationResult", {"status": "PASSED", "reason": "Verified literal assignments."}, step)
                     return self._end(store, RunState.COMPLETED, decision.render(self.key_lookup.key))
 
@@ -676,6 +714,7 @@ class SingleModelAgent:
             self.provider.cancel_current()
             return self._end(store, RunState.INTERRUPTED, str(error) or "Run interrupted.")
         except Exception as error:
+            self._log("warning", "The agent stopped after an unexpected error.")
             store.append("RunFailed", {"reason": str(error), "exception": type(error).__name__})
             self.state = RunState.FAILED
             return RunResult(self.state, str(error), store.run_id, tuple(sorted(self.changed_paths)), store.text_log)
@@ -694,8 +733,10 @@ class SingleModelAgent:
         proposal = ReviewProposal(store.run_id, str(step), call.name, str(activity["target"]),
                                   preview, fingerprint, self.workspace_id)
         self.state = RunState.WAITING_FOR_APPROVAL
+        self._log("decision", "Waiting for approval of the proposed action.")
         store.append("ApprovalRequired", {}, step)
         approved = self.review(proposal) is True
+        self._log("decision", "The proposed action was approved." if approved else "The action did not receive approval.")
         self.state = RunState.RUNNING
         store.append("ApprovalGranted" if approved else "ApprovalRejected", {}, step)
         if self.cancel_event.is_set():
@@ -897,6 +938,7 @@ class SingleModelAgent:
                          failure_code="unverified_line")
 
     def _finish_lines(self, store: EventStore, step: int, facts: dict[int, tuple[str, str]]) -> RunResult:
+        self._log("decision", "The requested lines were verified.")
         assert self.line_lookup is not None
         sections = []
         for number in self.line_lookup.numbers:
@@ -1259,6 +1301,10 @@ class SingleModelAgent:
 
     def _end(self, store: EventStore, state: RunState, message: str, *, failure_code: str | None = None) -> RunResult:
         self.state = state
+        if state != RunState.COMPLETED:
+            self._log("decision", {RunState.INTERRUPTED: "The agent was interrupted.",
+                                   RunState.CONFLICT: "The agent stopped because of a conflict."}.get(
+                                       state, "The agent stopped without completing the task."))
         event = {
             RunState.COMPLETED: "RunCompleted",
             RunState.INTERRUPTED: "RunInterrupted",

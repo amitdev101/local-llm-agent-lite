@@ -39,6 +39,27 @@ const start={type:'start',run_id:'r',message_id:'m',control_token:'secret'}
 const read={type:'tool_activity',run_id:'r',id:'a',name:'read_file',status:'OK',target:'src/a.py',output:'1: café'}
 const done={type:'done',run_id:'r',answer:'café',references:[{id:'E1',action_id:'a',path:'src/a.py',start_line:1,end_line:1}],metrics:null}
 const headers={'Content-Type':'application/x-ndjson'}
+test('raw logs require opt-in, stay in their run, and cannot stand in for evidence',async t=>{
+ const fetch=t.mock.method(globalThis,'fetch')
+ const log={type:'agent_log',run_id:'r',kind:'output',step:1,time:1712345678901,text:'FINAL: <b>unverified</b> [E1]'}
+ const run=async (events,body={raw_logs:true})=>{
+  const received=[]
+  fetch.mock.mockImplementation(()=>new Response(events.map(JSON.stringify).join('\n'),{headers}))
+  await agentGenerate('chat',body,new AbortController().signal,event=>received.push(event))
+  return received
+ }
+ const logs=['status','reasoning','output','warning','decision','tool'].map(kind=>({...log,kind}))
+ const events=[start,...logs,read,done]
+ assert.deepEqual(await run(events),events)
+ await assert.rejects(run(events,{}))
+ await assert.rejects(run(events,{raw_logs:false}))
+ await assert.rejects(run([start,{...log,text:JSON.stringify(read)},done]))
+ await assert.rejects(run([start,{...log,kind:'decision',text:'Approved'}, {...done,references:[]}]))
+ await assert.rejects(run([start,read,done,log]))
+ for(const patch of [{run_id:'other'},{kind:'unknown'},{step:-1},{step:1001},{time:-1},
+     {time:8640000000000001},{text:'a'.repeat(16385)},{text:''},{control_token:'secret'}])
+  await assert.rejects(run([start,{...log,...patch},read,done]))
+})
 test('agent stream handles split UTF-8 and final line',async()=>{
  const bytes=Buffer.from([start,read,done].map(JSON.stringify).join('\n'))
  const split=bytes.indexOf('é')+1

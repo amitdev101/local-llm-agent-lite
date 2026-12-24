@@ -84,6 +84,7 @@ class RunRequest(Strict):
     expected_model_path: str = Field(min_length=1, max_length=4096)
     model_instance_id: str = Field(min_length=1, max_length=128)
     grant: str = Field(min_length=1, max_length=128)
+    raw_logs: StrictBool = False
     resume_from: str | None = Field(None, pattern=r"^[a-f0-9-]{36}$")
     recovery_version: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
 
@@ -105,6 +106,69 @@ class DecisionRequest(StopRequest):
     action_id: str = Field(min_length=1, max_length=128)
     fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     approved: StrictBool
+
+
+class LiveAgentLogs:
+    """Batch consecutive chunks on this response only. Never queue one slot per token."""
+
+    kinds = {"output", "reasoning", "decision", "tool", "status", "warning"}
+
+    def __init__(self, events, run_id):
+        self.events = events
+        self.run_id = run_id
+        self.step = 0
+        self.lock = threading.Lock()
+        self.batch = None
+        self.remaining = 512 * 1024
+        self.entries = 8192
+        self.truncated = False
+
+    def boundary(self, step=None):
+        # A tool or step event must stay in order relative to the raw text.
+        with self.lock:
+            self.batch = None
+            if step is not None:
+                self.step = step
+
+    def emit(self, kind, text):
+        if kind not in self.kinds or not isinstance(text, str) or not text:
+            return
+        with self.lock:
+            if self.truncated:
+                return
+            if self.batch is None:
+                # Preserve queue capacity for approval, cancellation and completion.
+                if self.events.qsize() >= 48:
+                    self.truncated = True
+                    return
+                self.batch = []
+                self.events.put_nowait(self.batch)
+            for offset in range(0, len(text), 8192):
+                part = text[offset:offset + min(8192, self.remaining)]
+                if not part or not self.entries:
+                    self.truncated = True
+                    break
+                last = self.batch[-1] if self.batch else None
+                if (kind in ("output", "reasoning") and last and last["kind"] == kind
+                        and len(last["text"]) + len(part) <= 8192):
+                    last["text"] += part
+                else:
+                    self.batch.append(self.record(kind, part))
+                    self.entries -= 1
+                self.remaining -= len(part)
+                if not self.remaining and offset + len(part) < len(text):
+                    self.truncated = True
+                    break
+
+    def record(self, kind, text):
+        return {"type": "agent_log", "run_id": self.run_id, "step": self.step,
+                "kind": kind, "text": text, "time": time.time_ns() // 1_000_000}
+
+    def detach(self, batch):
+        with self.lock:
+            if batch is self.batch:
+                self.batch = None
+        return batch
 
 
 def check_mutation(request: Request):
@@ -291,6 +355,7 @@ class AgentService:
 
         activities = {}
         verified = {}
+        logs = LiveAgentLogs(events, run_id) if values.raw_logs else None
 
         def verified_edit(action_id, target, checkpoint_id):
             # Invoked at the durable checkpoint, even if the next log write,
@@ -300,6 +365,8 @@ class AgentService:
         def observe(item):
             if not isinstance(item, dict) or item.get("type") not in {"agent_step", "tool_activity"}:
                 return
+            if logs:
+                logs.boundary(item.get("step"))
             item = {**item, "run_id": run_id}
             if item["type"] == "tool_activity" and isinstance(item.get("id"), str):
                 if item["status"] == "DECLINED" and record.get("review_expired"):
@@ -329,6 +396,8 @@ class AgentService:
                 except queue.Full:
                     return False
                 record["pending"] = pending
+                if logs:
+                    logs.boundary()
                 activities[proposal.id] = item
             try:
                 while not cancel.is_set():
@@ -371,6 +440,7 @@ class AgentService:
                         cancel_event=cancel, expected_model=model,
                         expected_model_path=r.model_path, observer=observe, reserved=True,
                         on_verified_edit=verified_edit,
+                        **({"on_log": logs.emit} if logs else {}),
                         allow_edits=grant.allow_edits, allow_checks=grant.allow_checks,
                         **({"resume_edits": resume_edits} if resume_edits is not None else {}),
                         review=review if grant.allow_edits or grant.allow_checks else None,
@@ -500,6 +570,12 @@ class AgentService:
                     item = await asyncio.to_thread(events.get, True, 1)
                 except queue.Empty:
                     item = {"type": "tool_wait", "run_id": run_id}
+                if logs and isinstance(item, list):
+                    for entry in logs.detach(item):
+                        yield json.dumps(entry) + "\n"
+                    continue
+                if logs and logs.truncated and item["type"] in {"done", "stopped", "error"}:
+                    yield json.dumps(logs.record("warning", "Raw log limit reached. Some output was omitted.")) + "\n"
                 yield json.dumps(item, ensure_ascii=False) + "\n"
                 if item["type"] in {"done", "stopped", "error"}:
                     break
@@ -515,7 +591,7 @@ class AgentService:
                         cancel.set()
                         gate.set()
 
-        return AgentResponse(stream(), media_type="application/x-ndjson")
+        return AgentResponse(stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
     def _controlled_run(self, chat_id, run_id, token):
         run = self.runs.get(run_id)

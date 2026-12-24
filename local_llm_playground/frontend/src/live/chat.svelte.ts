@@ -3,6 +3,7 @@ import { ModelsState, type ResponseSettings } from './models.svelte'
 import { forgetChat, options, read, readDraft, readQueue, write, type Pending } from './local.svelte'
 import { compose, type Attachment } from './attachments'
 import { ActivityState, type ToolActivity } from './activity.svelte'
+import { RawLogState } from './rawLogState.svelte'
 import { access, asksForFileEdit, scope, type Workspace, type AccessCheck } from './workspace'
 import type { BranchChoice } from './compare'
 import { restoreAgentDraft } from './agentOutcome'
@@ -45,6 +46,7 @@ export class Thread {
   needsEditReview = $state(false)
   workspace = $state.raw<Workspace|null>(null)
   activity = new ActivityState()
+  rawLogs = new RawLogState()
   alternate = $state<string|null>(null)
   revision = 0
   options = $state<ResponseSettings>({} as ResponseSettings)
@@ -233,7 +235,10 @@ export class Session {
       this.chats = rows.filter(c=>c.visibility==='active')
       const ids = new Set(this.chats.map(c=>c.id))
       for (const [id,t] of this.threads) {
-        if (id!=='new' && !ids.has(id)) t.workspace=null
+        if (id!=='new' && !ids.has(id)) {
+          t.workspace=null
+          t.rawLogs.runs=[]
+        }
       }
       this.indexError = ''
     } catch (e) { if (v === this.indexVersion) this.indexError = problem(e) }
@@ -465,10 +470,13 @@ export class Session {
       if (workspace!==t.workspace) throw new Error('Workspace changed. Review the folder and try again.')
       if (control.stopRequested) return
       submitted=true
-      await agentGenerate(t.id,{request_id:item.request_id,task,expected_model_path:status.model_path,model_instance_id:instance,grant,...resume},control.abort.signal,event=>{
+      const rawLogs=status.agent.raw_logs===true
+      await agentGenerate(t.id,{request_id:item.request_id,task,expected_model_path:status.model_path,model_instance_id:instance,grant,
+        ...(rawLogs ? {raw_logs:true} : {}),...resume},control.abort.signal,event=>{
         if (event.type==='start') {
           control.run=event.run_id
           control.token=event.control_token
+          if (rawLogs) t.rawLogs.start(event.run_id)
           t.activity.start(t.id,allow_edits || allow_checks,event.message_id,workspace.path,{run:event.run_id,token:event.control_token,active:()=>!control.stopRequested && this.agentControl===control})
           t.messages.push({id:item.request_id,type:'user',content:task,status:'complete',request_id:item.request_id,mode:'agent',run_id:event.run_id})
           t.messages.push({id:event.message_id,type:'assistant',content:'',status:'streaming',request_id:item.request_id,mode:'agent',run_id:event.run_id})
@@ -477,6 +485,9 @@ export class Session {
           this.stateText='Agent started'
           this.onUpdate(t,true)
           if (control.stopRequested) void this.stopAgent(t,control).catch(e=>{failure=problem(e)})
+        } else if (event.type==='agent_log') {
+          t.rawLogs.append(event.run_id, event)
+          return
         } else if (event.type==='agent_step') {
           this.stateText=`${event.phase} · Step ${event.step} of ${event.max_steps}`
         } else if (event.type==='tool_activity') {
@@ -484,10 +495,12 @@ export class Session {
           if (event.status==='approval' && t.activity.pending) this.onApproval(t)
         } else if (event.type==='done') {
           outcome='complete'
+          t.rawLogs.finish(event.run_id, outcome)
           const message=t.messages.find(m=>m.run_id===event.run_id && m.type==='assistant')
           if (message) { message.content=event.answer; message.references=event.references; message.metrics=event.metrics; message.status='complete' }
         } else if (event.type==='stopped' || event.type==='error') {
           outcome=event.type==='error'?'error':'interrupted'
+          t.rawLogs.finish(event.run_id, outcome, event.type==='error'?event.message:undefined)
           const message=t.messages.find(m=>m.run_id===event.run_id && m.type==='assistant')
           if (message) {
             message.status=outcome
@@ -513,6 +526,7 @@ export class Session {
         }
       }
     } finally {
+      if (control.run) t.rawLogs.finish(control.run, outcome)
       t.activity.end()
       if (submitted) {
         await this.fetchThread(t)

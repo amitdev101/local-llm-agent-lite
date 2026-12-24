@@ -421,7 +421,7 @@ class ModelRuntime:
                 model_path = ""
             return {"status": "generating" if state == "ready" and self.generation_lock.locked() else state,
                     "active_chat_id": self.active_chat_id,
-                    "agent": {"version": 1, "access": "read", "reviewable": ["edit_file", "run_check"],
+                    "agent": {"version": 1, "access": "read", "reviewable": ["edit_file", "run_check"], "raw_logs": True,
                               "model_instance_id": self.model_instance_id if model_path else None, "active_run_id": self.agent_run_id},
                     "model_path": model_path, **model_thinking_settings(model_path),
                     "loaded_settings": dict(self.loaded_settings) if model_path else {}, "error": self.error,
