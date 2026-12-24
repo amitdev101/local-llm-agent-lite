@@ -1,6 +1,6 @@
 # Fieldwork Agent · Browser integration plan
 
-**Revision 11 · 24 December 2026.** Stages 1–5 and [Stage 6A](#stage-6-small-model-reliability) have working implementations. Stages 6B–6E and release verification remain open. The [backend plan](../../single_model_agent/PLAN.md#review-and-next-steps-for-small-local-models) owns the completion rules and evaluation.
+**Revision 13 · 24 December 2026.** Stages 1–5 and [Stage 6A](#stage-6-small-model-reliability) have working implementations. Stage 6B verifies numbered and whole-file literal lookups. Verified creation, stages 6C–6E and release verification remain open. The [backend plan](../../single_model_agent/PLAN.md#review-and-next-steps-for-small-local-models) owns the completion rules and evaluation.
 
 [Try Agent in Fieldwork](./README.md#ask-agent-about-a-project) or see the [local model pilot](#stage-3-local-model-pilot). The browser uses the [controller adapter](../agent_runtime.py) and [Agent service](../agent_http.py) with the model already loaded in the playground. [Edit and check reviews](./README.md#review-edits-and-checks) are opt-in. [Review changes](./README.md#recover-an-agent-edit) covers undo and explicit resume for the latest edit-enabled Agent turn.
 
@@ -17,7 +17,7 @@ Run the isolated tests from the repository root.
 **Stage 6A implemented.** An approved `notes.txt` write succeeded on the first step,
 yet the chat ended in an evidence error four model calls later. The browser now
 reports verified edits alongside the actual stopping reason and avoids refilling
-a task after a possible side effect. Direct completion remains planned for 6B.
+a task after a possible side effect. Direct completion for verified edits remains planned for 6B.
 The [backend plan](../../single_model_agent/PLAN.md#delivery-order)
 defines the sequence and the [test plan](../../single_model_agent/STAGE_6_EVALUATION.md)
 defines the release checks.
@@ -117,17 +117,19 @@ in the browser. Confirm that both conflict orders show both assignments after re
 If discovery stops at a search or directory listing, explain that the file was never
 read. Avoid claiming that the requested key was missing.
 
-The [Edge checks](../../single_model_agent/STAGE_6_EVALUATION.md#browser-results-for-literal-values-and-sources)
-preserved seven simulated literal values at 1,440px and after reload at 320px.
-Repeat with the implemented controller. **Copy code** must reproduce the exact file
-value. **Copy answer** must reproduce the saved Markdown. Keep source links separate
-from data, including literal `[E1]`, `[E9]` and `<think>` tags.
+**6B whole-file lookups passed [V1](../../single_model_agent/STAGE_6_EVALUATION.md#whole-file-key-results).**
+The [Edge walkthrough](scripts/check_agent_key_browser.py) preserved seven literal
+values through **Copy code**, **Copy answer** and reload at 320px. Source links
+remain separate from values containing `[E1]`, `[E9]` or `<think>`. Asking for
+all conflicting values keeps each result and its locations. Asking for one
+ambiguous value leaves an editable error explaining the missing precedence rule.
 
-**Open 6B release blocker.** Run [V5](../../single_model_agent/STAGE_6_EVALUATION.md#unread-line-release-check)
-before accepting line-specific answers. Test two failures independently. Reject a source record pointing to line 201 when
-the read covered only line 1. Also reject an answer claiming a value on line 201
-with a valid link to line 1. The controller must check the claim before saving it.
-After reload, show saved locations without restoring access or reopening the files.
+**6B numbered lookups passed [V5](../../single_model_agent/STAGE_6_EVALUATION.md#unread-line-release-check).**
+The controller verifies the requested line against a current file read and
+can make one targeted follow-up read. The service rechecks sources before saving.
+The stream reader rejects references outside the numbered excerpt and invalidates
+earlier reads after approved actions. Reload keeps the saved answer and locations
+without restoring access or reopening the files.
 
 Run the [matched local pilot](../../single_model_agent/STAGE_6_EVALUATION.md#matched-local-pilot)
 before choosing model settings. Native LFM3 edits, repeated native recovery runs, manual
@@ -303,7 +305,8 @@ Keep private [event records and checkpoints](../../single_model_agent/storage.py
 | 4 · Reviewed changes | Gate edits and checks separately. | Review one patch and one check. Decline, timeout, cancellation, wrong tab, file drift, missing approval and replay execute no unauthorized action. Failed checks stay visible. |
 | 5 · Recovery and release | Guarded undo and explicit resume, updated guides and screenshots. | Recover after one of two edits without repeating it. Block external changes and repeated undo. Verify CLI, classic, all themes, keyboard, mobile and screen reader behavior. |
 | 6A · Verified work | Preserve edits through errors, Stop and reload. | The approved blank create and two-file recovery walkthroughs passed with scripted models. |
-| 6B–6E · Proposed work | Verify claims, reduce model calls and bound retries. | [V5](../../single_model_agent/STAGE_6_EVALUATION.md#unread-line-release-check) is still failing. A verified simple create should need no model summary. |
+| 6B · In progress | Verify claims and reduce model calls. | V5 and V1 passed. Next bind creates to the requested path and contents and complete verified creates without another model call. |
+| 6C–6E · Proposed work | Bound retries, fit smaller contexts and run the matched pilot. | Measure success and cost per model. |
 
 **Stage 2 verification.** [Agent browser tests](./scripts/check_agent.py) passed with the scripted provider and Qwen3-1.7B-Q8_0 in disposable projects. Both runs checked the hidden code, linked excerpt at 320 and 1440 pixels, saved answer after reload, unchanged project and follow-up Chat on the same worker. The scripted run also checked scoped Stop, duplicate requests, a lost final record and an older backend.
 

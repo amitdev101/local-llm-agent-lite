@@ -63,6 +63,25 @@ test('agent rejects untrusted paths and invalid UTF-8',async()=>{
  await assert.rejects(Array.fromAsync(agentRecords(ReadableStream.from([Uint8Array.of(0xff)]))))
 })
 
+test('references cover only consecutive lines from a current successful read',async t=>{
+ const fetch=t.mock.method(globalThis,'fetch')
+ const run=async(events,review={})=>{
+  fetch.mock.mockImplementation(()=>new Response(events.map(JSON.stringify).join('\n'),{headers}))
+  return agentGenerate('chat',{},new AbortController().signal,()=>{},review)
+ }
+ const ref=(start_line,end_line=start_line)=>({...done,references:[{...done.references[0],start_line,end_line}]})
+ await assert.rejects(run([start,read,ref(201)]))
+ const range={...read,output:'200: first\n201: value\n202: last'}
+ await run([start,range,ref(201)])
+ await run([start,range,ref(200,202)])
+ for (const output of ['200: first\n202: last','200: first\nnot numbered','200: first\n200: duplicate'])
+  await assert.rejects(run([start,{...read,output},ref(200)]))
+ await assert.rejects(run([start,range,ref(199,201)]))
+ const action={type:'tool_activity',run_id:'r',id:'edit',name:'edit_file',status:'approval',target:'src/a.py',output:'preview',fingerprint:'a'.repeat(64)}
+ await assert.rejects(run([start,read,action,{...action,status:'OK'},done],{allow_edits:true}))
+ await run([start,action,{...action,status:'OK'},read,done],{allow_edits:true})
+})
+
 test('review actions require opt-in and validate previews',async t=>{
  const fetch=t.mock.method(globalThis,'fetch')
  const action={type:'tool_activity',run_id:'r',id:'edit',name:'edit_file',status:'approval',target:'src/a.py',output:'--- a\n+++ b',fingerprint:'a'.repeat(64)}

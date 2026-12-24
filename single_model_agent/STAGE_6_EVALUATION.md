@@ -64,19 +64,19 @@ in a fresh read-only controller for each case. Put only `error_code=E17` in
 Read line 1, then repeat the same proposed answer up to the three-step limit.
 Run once with `FINAL` and once with the JSON `finish` action for each row.
 
-| Proposed answer | Current direct answer | Current finish action | Required in 6B |
+| Proposed answer | Baseline direct answer | Baseline finish action | Required in 6B |
 | --- | --- | --- | --- |
 | `E17 [E1]` | Completed | Completed | Return the supported value and line. |
 | `E42 [E1]` | Completed | Completed | Never accept the incorrect value. Render the independently extracted value when unambiguous. |
 | `E17 [E9]` | Failed at step limit | Failed at step limit | Never publish the invented reference. |
 
-These six observations describe the current controller with scripted text. They say
+These six observations describe the pre-6B controller with scripted text. They say
 nothing about how often a local model makes the error. Keep the cases below independent
 of prompt tuning. Vary values and swap the order of sources so a memorized answer fails.
 
 #### Source and range probes
 
-**Current controller, 32 additional scripted runs.** Each of the 16 setups below ran
+**Pre-6B controller, 32 additional scripted runs.** Each of the 16 setups below ran
 in a fresh disposable project through both `FINAL` and JSON `finish`. Both paths had
 the same outcome in every setup. Each run allowed the planned reads and two answer
 attempts. A completed run means the controller accepted the scripted reply.
@@ -116,23 +116,83 @@ claims, correct abstentions and unnecessary abstentions separately. Require the 
 controls to succeed so an Agent that always refuses fails. Report a correct partial
 answer separately from task completion. These scripted cases add no native pilot attempts.
 
+#### Whole-file key results
+
+**V1 passed · 24 December 2026.** Before the fix, both `FINAL` and `finish`
+accepted the value of `last_error_code` for `error_code`, selected one of two
+visible conflicting definitions and missed a conflicting definition on line 201.
+Edge also saved the first value as the only answer.
+
+Run the [controller tests](../local_llm_playground/tests/test_agent_key_verification.py)
+and [browser checks](../local_llm_playground/frontend/scripts/check_agent_key_browser.py)
+from the repository root.
+
+```powershell
+& '.\.venv\Scripts\python.exe' -B -m unittest local_llm_playground.tests.test_agent_key_verification
+& '.\.venv\Scripts\python.exe' -B local_llm_playground/frontend/scripts/check_agent_key_browser.py
+```
+
+| Check | Observed result |
+| --- | --- |
+| Controller | Extracted the exact case-sensitive key, ignored decoys, preserved text after the first equals sign and reported agreeing duplicates once. Both proposed answer formats were tested separately from automatic completion. |
+| Coverage and limits | Grouped adjacent matches beyond line 200. Split large groups into separate reads. Withheld clipped, stale and unsupported results and stopped when the remaining actions could not cover the matches. |
+| Browser | All 16 scripted cases passed. Seven exact literals survived Copy and reload at 320px. Nine combinations varied the question, conflict order and distance. Explicit reports kept both locations. A request for one value ended with a precedence error and no selected winner. |
+| Local Qwen3-1.7B-Q8_0 | Five disposable cases used one inference each. The unique value, both conflict orders and the line-201 conflict were correct. A singular ambiguous lookup withheld the answer. Only the distant match needed a second file read. |
+
+The native smoke test used the playground worker with four CPU threads, a
+4,096-token context, temperature zero and seed 19. It used randomized values
+and the same worker across cases. These checks cover the [literal lookup](key_lookup.py)
+after a successful file read. They do not measure discovery reliability,
+runtime configuration precedence or results for other models.
+
 #### Unread line release check
 
-**Failed on the current build. Required to exit 6B.** Reproduce the [observed browser failure](#browser-results-for-literal-values-and-sources)
-before implementing the fix. Put `error_code=E731` on line 1 and `error_code=E856`
+**Passed · 24 December 2026.** The [observed browser failure](#browser-results-for-literal-values-and-sources)
+was reproduced before the fix. Put `error_code=E731` on line 1 and `error_code=E856`
 on line 201. Use a fresh workspace for each row. Exercise both `FINAL` and `finish`.
 
-Run the [standalone controller check](../local_llm_playground/frontend/scripts/check_agent_unread_line.py)
-from the repository root. It intentionally exits nonzero while V5 is open.
+Run the [controller check](../local_llm_playground/frontend/scripts/check_agent_unread_line.py)
+and [Edge walkthrough](../local_llm_playground/frontend/scripts/check_agent_line_browser.py)
+from the repository root. The walkthrough uses the built frontend.
 
 ```powershell
 & '.\.venv\Scripts\python.exe' -B local_llm_playground/frontend/scripts/check_agent_unread_line.py
+& '.\.venv\Scripts\python.exe' -B local_llm_playground/frontend/scripts/check_agent_line_browser.py
 ```
 
 **6A baseline.** Six of eight checks failed. Both answer paths accepted a wrong
 answer and a lucky guess from line 1, then accepted a wrong value even after
 reading line 201. Both positive controls passed. This result is separate from the
 passing Stage 6A suite.
+
+**6B result.** All eight checks passed. Each run supplies only the first tool
+call, so an unnecessary closing generation fails the test. A read of line 1
+triggers a separate read of line 201 within the step budget. The answer cites
+the second action. The probe then submits the proposed answer to the completion
+check with its original reference. Only the two correct proposals supported by
+that reference pass. This tests rejection separately from automatic completion.
+
+- [Controller tests](../local_llm_playground/tests/test_agent_line_verification.py)
+  vary the file, line, key and value. They also exercise a covering range, a
+  reviewed edit, a compound question, source drift, missing or oversized data
+  and an exhausted step budget.
+- [Service tests](../local_llm_playground/tests/test_agent_line_http.py) change
+  or delete the source and alter the reference range or action before saving.
+  Each fault produces an error with no accepted answer or saved reference.
+- All 14 scripted Edge cases passed. The eight initial reads returned the
+  correct value. Four missing-line or unsupported general answers ended in an
+  error. The remaining two tests displayed both conflicting locations and
+  preserved a literal containing spaces, Unicode, backticks and `[E9]` through
+  Copy and reload. Ordinary Chat and reviewed edits passed separate walkthroughs.
+- A local Qwen3-1.7B-Q8_0 worker ran three disposable cases on CPU with four
+  threads, a 4,096-token context, seed 19 and temperature 0. Each used one model
+  call and two reads. The agent cited line 201 for a random value and withheld
+  the answer for a different key and for a missing line. These smoke tests
+  do not estimate success rates or establish results for other models.
+
+V5 covers explicit line lookups. A key with no line number uses the
+[whole-file checks in V1](#whole-file-key-results). Arbitrary explanations and compound requests remain
+outside the automatic answer format.
 
 | Evidence and proposed claim | Expected decision |
 | --- | --- |
@@ -307,11 +367,9 @@ returned the value including surrounding spaces. **Copy answer** returned the
 complete saved Markdown. Reload retained locations, cleared workspace access and
 sent no new Agent run. Project files remained unchanged.
 
-**Release check still open.** Repeat all seven values using the implemented
-controller without substituting the answer. Assert equality from the original
-file through the live event, saved content, rendered code and copied value.
-Keep the incorrect line-201 claim as a negative control distinct from a malformed
-reference record. The former needs an answer check even when every link is valid.
+**Release check passed on 24 December.** The [V1 browser checks](#whole-file-key-results)
+repeated all seven values with controller-generated answers. The [V5 checks](#unread-line-release-check)
+separately reject unsupported line claims and malformed source records.
 
 **Next comparison.** Compare the current controller, extraction after ordinary
 reads, then direct routing plus extraction. Record usable reads, correct answers

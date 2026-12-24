@@ -2,15 +2,15 @@
 
 ## Review and next steps for small local models
 
-**24 December 2026 · Stage 6A implemented.** The [browser Agent](../local_llm_playground/frontend/agent-plan.md#stage-6-small-model-reliability)
-now keeps verified edits visible after Stop, a failed model response and a reload.
-Generation and the terminal approval policy are unchanged. A simple creation can
-still end in a failed run after the file is saved.
+**24 December 2026 · Stage 6B in progress.** The [browser Agent](../local_llm_playground/frontend/agent-plan.md#stage-6-small-model-reliability)
+preserves verified edits across Stop, failures and reloads. Both [numbered lookups](STAGE_6_EVALUATION.md#unread-line-release-check)
+and [whole-file key lookups](STAGE_6_EVALUATION.md#whole-file-key-results)
+now verify literal answers against current reads.
 
-**Next milestone.** Start 6B with [V5](STAGE_6_EVALUATION.md#unread-line-release-check).
-Six of eight controller checks still accept unsupported answers. Fix those cases
-before optimizing away closing model calls. The [original CLI design](#original-cli-design)
-is retained for historical context.
+**Next milestone.** Bind [creation requirements](#decide-what-the-user-requested)
+to the requested target and contents. End a satisfied create after verified
+readback. A simple creation can still fail after the file is saved. The [original CLI
+design](#original-cli-design) is retained for historical context.
 
 ### Why start here
 
@@ -38,7 +38,7 @@ different prompt format. Capture the baseline before changing behavior.
 | Slice | Work and owner | Exit condition in the [test plan](STAGE_6_EVALUATION.md) |
 | --- | --- | --- |
 | 6A · Preserve results | Connect [verified edits](tools.py), [controller results](agent.py), [saved turns](../local_llm_playground/agent_http.py) and the [composer](../local_llm_playground/frontend/src/live/chat.svelte.ts). Keep generation unchanged. | A1–A5. The same verified facts survive every exit. No automatic resend. |
-| 6B · Verify each claim | Start with the [failed line-201 case](STAGE_6_EVALUATION.md#unread-line-release-check). Apply the [same evidence rules](#verify-claims-before-answering) after actions, direct answers and `finish` calls. Then bind recognized creates to their target and contents. | V5, V1 and B1–B5. No unsupported claim may be saved as complete. A satisfied creation needs no closing generation. |
+| 6B · Verify each claim | Use current evidence for numbered lookups and literal keys. Bind recognized creates to their target and contents. | V5 and V1 passed. B1–B5 remain open. A satisfied creation needs no closing generation. |
 | 6C · Reduce decisions | Route known targets directly to a content proposal. Trial controller-built empty proposals independently. Give the model one unresolved decision and one bounded repair. | C1–C5 and V2–V4. Resolve competing claims within budget or say what remains unknown. No repeated approvals. |
 | 6D · Fit a small context | Share the provider's budget, select relevant line ranges, then compare narrower response schemas in a separate experiment. | D1–D3. No clipped edits or citations to unseen text. Compare each intervention against its predecessor. |
 | 6E · Decide what ships | Run the [matched pilot](STAGE_6_EVALUATION.md#matched-local-pilot) and browser regression pass. | Publish per-task results, failures, costs and a keep or revert decision for each model. |
@@ -163,11 +163,14 @@ Keep the full request visible and explicitly list deferred work.
 
 #### Verify claims before answering
 
-**Open release blocker · V5.** The browser accepted “Line 201 is E999” with a
-valid citation to line 1. Stage 6A preserves outcomes. It cannot establish whether
-a model's statement about file contents is true. Start 6B by reproducing this
-failure through both controller answer paths and the browser. Keep the test red
-until the backend enforces the following checks before saving or streaming success.
+**V5 implemented.** The browser previously accepted “Line 201 is E999” with a
+valid citation to line 1. The [controller](agent.py) now uses [read evidence](line_evidence.py)
+for literal requests naming one file, one or two lines and an optional exact
+`key=` assignment. A conclusive read ends the lookup without a closing model call.
+Both answer formats share a check for model-proposed claims. The browser service
+rechecks the source before publishing, and the client checks that the listed range
+falls within the numbered excerpt. Keep these [regressions](STAGE_6_EVALUATION.md#unread-line-release-check)
+in the release checks.
 
 - For a line-specific lookup, bind the requested file, line and key to the original
   task. A successful action elsewhere cannot satisfy this requirement.
@@ -181,11 +184,10 @@ until the backend enforces the following checks before saving or streaming succe
   withhold the claim and report what remains unknown. Never silently replace an
   invented citation with a different line.
 
-**Why a citation alone is insufficient.** A scripted [controller](agent.py) probe read
+**Why a citation alone is insufficient.** Before 6B a scripted [controller](agent.py) probe read
 `error_code=E17` from a one-line file. Both `FINAL` and `finish` accepted `E17 [E1]`
-and `E42 [E1]`. Repeated use of the unknown reference `[E9]` failed. The current check
-establishes that a read occurred and its source is current. The [V1 regression](STAGE_6_EVALUATION.md#verification-first-cases)
-also checks whether the answer agrees with that source.
+and `E42 [E1]`. Repeated use of the unknown reference `[E9]` failed. The [V1 regression](STAGE_6_EVALUATION.md#whole-file-key-results)
+now requires agreement with the named key and current coverage of every definition.
 
 1. **Define the answer before generating it.** For each independently checkable part of
    the request, record what would establish it, what would contradict it and which
@@ -206,18 +208,20 @@ also checks whether the answer agrees with that source.
    distinguish the alternatives, withhold that conclusion and name the missing fact.
    Preserve verified parts. An unresolved required claim prevents full success.
 
-**6B · Exact lookup.** Start with a request for a single literal key in a named,
-flat UTF-8 text file. Preserve requests for citations and conflict reporting.
-Use the bounded file bytes that [the controller](agent.py) already reads to recheck
-the fingerprint. A complete [read range](tools.py) can cover just the first 200
-lines. Check uniqueness across the file before answering.
+**6B · Whole-file key lookup (V1 implemented).** The [lookup](key_lookup.py)
+recognizes a single literal key in a named flat UTF-8 file. The model still
+needs to reach the file. After that, the [controller](agent.py) checks the entire
+bounded snapshot for exact assignments. A default [read](tools.py) covers only
+200 lines. The controller fetches missing definitions in consecutive groups,
+using ordinary tool actions within the step budget. It verifies every source
+again before publishing. A conclusive lookup needs no more model calls.
 
 | Evidence for the requested key | Controller decision |
 | --- | --- |
 | One case-sensitive `key=` line in the requested file, covered by a current read | Take the text after the first equals sign, preserving spaces and further equals signs. Cite the matching line. Render only the value and source. Make zero further model calls. |
 | Matches lie outside the returned lines | Group adjacent matches into a bounded read. Check that the file fingerprint is unchanged across reads. Never cite a line the reads omitted. |
 | Duplicate assignments agree | Give the shared literal value and identify the repeated definitions. Their order alone cannot establish which definition takes effect. |
-| Conflicting assignments | Obtain coverage for both lines. If asked to report conflicts, give both observed values and line numbers. This answers the question. If the user needs the effective setting, identify the missing precedence rule. |
+| Conflicting assignments | Cover all matching lines. A request to report conflicts gets each observed value and its locations. A request for one literal gets an editable error naming the conflicting lines and the missing precedence rule. |
 | No matching key | Report absence only after checking the whole file. Do not infer a default or substitute a similar key. |
 | Stale, incomplete or inaccessible source | Discard the affected result. Refresh within budget or explain which fact is missing. An incomplete scan cannot establish absence. |
 

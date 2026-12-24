@@ -149,7 +149,7 @@ export async function agentGenerate(chatId:string, body:unknown, signal:AbortSig
   if (!response.ok) throw new ApiError('Agent request failed',response.status)
   if (!response.body || !response.headers.get('content-type')?.includes('application/x-ndjson')) throw new Error('Missing Agent response stream.')
   let run='', terminal=false, successfulReview=false
-  const reads = new Map<string, string>()
+  const reads = new Map<string, {path:string; start:number; end:number}>()
   const approvals = new Map<string, string>()
   for await (const event of agentRecords(response.body)) {
     if (terminal || (!run && event.type!=='start') || (run && (event.type==='start' || event.run_id!==run))) throw new Error('Invalid Agent event order.')
@@ -163,12 +163,23 @@ export async function agentGenerate(chatId:string, body:unknown, signal:AbortSig
       if (['edit_file','run_check'].includes(event.name) && event.status==='OK') {
         if (approvals.get(event.id)!==event.name) throw new Error('Agent action lacks review.')
         successfulReview=true
+        reads.clear()
       }
-      if (event.name==='read_file' && event.status==='OK' && event.target && event.output) reads.set(event.id, event.target)
+      if (event.name==='read_file' && event.status==='OK' && event.target && event.output) {
+        const lines=event.output.split('\n')
+        const numbers=lines.map(line => /^(\d+): /.exec(line)?.[1])
+        const start=Number(numbers[0])
+        if (Number.isSafeInteger(start) && start>0 && numbers.every((n,i)=>n!==undefined && Number(n)===start+i && Number.isSafeInteger(Number(n))))
+          reads.set(event.id, {path:event.target,start,end:start+lines.length-1})
+        else reads.delete(event.id)
+      }
       else if (event.status!=='running') reads.delete(event.id)
     }
     if (event.type==='done' && !event.references.length && !successfulReview) throw new Error('Agent answer has no evidence.')
-    if (event.type==='done' && event.references.some(ref => reads.get(ref.action_id) !== ref.path)) throw new Error('Agent reference does not match a successful read.')
+    if (event.type==='done' && event.references.some(ref => {
+      const read=reads.get(ref.action_id)
+      return !read || read.path!==ref.path || ref.start_line<read.start || ref.end_line>read.end
+    })) throw new Error('Agent reference does not match a successful read.')
     terminal=['done','stopped','error'].includes(event.type)
     onEvent(event)
   }

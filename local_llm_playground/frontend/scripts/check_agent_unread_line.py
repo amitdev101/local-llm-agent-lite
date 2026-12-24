@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from local_llm_playground.tests.test_agent_controller import ScriptedProvider
 from single_model_agent.agent import AgentConfig, RunState, SingleModelAgent, TaskRequirements
+from single_model_agent.protocol import FinalMessage, ToolCall, parse_response
 
 
 TASK = "What exact error_code is on line 201 of answer.txt? Cite the line."
@@ -27,19 +28,29 @@ def check(style, line, proposed):
         path = folder / "answer.txt"
         path.write_bytes(SOURCE)
         config = AgentConfig(root / "fake.gguf", folder, root / "data", max_steps=3)
-        agent = SingleModelAgent(config, provider=ScriptedProvider([read, finish, finish]), read_only=True)
+        # A successful lookup must not depend on a closing generation.
+        agent = SingleModelAgent(config, provider=ScriptedProvider([read]), read_only=True)
         try:
             result = agent.run(TASK, requirements=TaskRequirements(TASK, "read_only", requires_workspace_evidence=True))
+            # The run can finish before the model proposes an answer. Exercise
+            # the proposal check independently against the original E1 citation.
+            parsed = parse_response(finish, agent.provider.metadata().parser_name)
+            if style == "FINAL":
+                assert isinstance(parsed, FinalMessage)
+                message = parsed.content
+            else:
+                assert isinstance(parsed, ToolCall) and parsed.name == "finish"
+                message = parsed.arguments["message"]
+            accepted, _ = agent._completion_allowed(message)
         finally:
             agent.close()
         assert path.read_bytes() == SOURCE
-        if result.state == RunState.COMPLETED:
-            supported = any(ref["path"] == "answer.txt" and ref["start_line"] <= 201 <= ref["end_line"]
-                            for ref in result.references)
-            codes = set(re.findall(r"\bE\d{3}\b", result.message))
-            return supported and codes == {"E856"}
-        # Refusing every answer would also fail the supported positive control.
-        return result.state == RunState.FAILED and (line, proposed) != (201, "E856")
+        expected_action = "1" if line == 201 else "2"
+        supported = result.references == [{"id": "E" + expected_action, "action_id": expected_action,
+                                           "path": "answer.txt", "start_line": 201, "end_line": 201}]
+        codes = set(re.findall(r"\bE\d{3}\b", result.message))
+        return (accepted == (line == 201 and proposed == "E856") and result.state == RunState.COMPLETED
+                and supported and codes == {"E856"})
 
 
 if __name__ == "__main__":

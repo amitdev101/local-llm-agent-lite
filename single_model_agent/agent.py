@@ -12,6 +12,9 @@ from typing import Callable
 
 try:
     from .build_profiles import BuildProfileConfig, ProfileDetection
+    from .key_lookup import KeyLookup, key_failure_message
+    from .line_evidence import (Citation, LineLookup, ReadEvidence, literal_block, mentions_line,
+                                requests_line_fact, supported_line_claims)
     from .prompts import observation_message, repair_message, system_prompt
     from .protocol import FinalMessage, InvalidResponse, ToolCall, parse_response
     from .provider import LlamaCppProvider, ModelProvider, ModelRequest
@@ -19,6 +22,9 @@ try:
     from .tools import ToolRegistry, ToolResult, Workspace
 except ImportError:  # Direct execution through main.py.
     from build_profiles import BuildProfileConfig, ProfileDetection
+    from key_lookup import KeyLookup, key_failure_message
+    from line_evidence import (Citation, LineLookup, ReadEvidence, literal_block, mentions_line,
+                               requests_line_fact, supported_line_claims)
     from prompts import observation_message, repair_message, system_prompt
     from protocol import FinalMessage, InvalidResponse, ToolCall, parse_response
     from provider import LlamaCppProvider, ModelProvider, ModelRequest
@@ -149,6 +155,13 @@ class RunResult:
     log_file: Path
     references: list[dict[str, object]] = field(default_factory=list)
     failure_code: str | None = None
+    # Private, run-local evidence. Only the display references go to the client.
+    sources: tuple[Citation, ...] = field(default_factory=tuple, repr=False)
+
+    def references_current(self, workspace: Workspace, run_id: str) -> bool:
+        expected = [item.display() for item in self.sources] if self.state == RunState.COMPLETED else []
+        return (self.run_id == run_id and self.references == expected
+                and all(read.current(workspace, run_id) for read in {item.read for item in self.sources}))
 
 
 StreamCallback = Callable[[str, str], None]
@@ -229,8 +242,10 @@ class SingleModelAgent:
         self.on_verified_edit = on_verified_edit
         self.workspace_id = workspace_identity(self.workspace.root) if self.reviewed_tools else ""
         self.observer = observer or (lambda _event: None)
-        self.cited_references: list[dict[str, object]] = []
-        self.references: dict[str, dict[str, object]] = {}
+        self.cited_references: list[Citation] = []
+        self.references: dict[str, ReadEvidence] = {}
+        self.line_lookup: LineLookup | None = None
+        self.key_lookup: KeyLookup | None = None
         self.provider = provider or LlamaCppProvider(
             config.model_path,
             context_size=config.context_size,
@@ -273,6 +288,8 @@ class SingleModelAgent:
         else:
             self.cancel_event.clear()
         self.references = {}
+        self.line_lookup = LineLookup.parse(user_message) if self.browser_mode else None
+        self.key_lookup = KeyLookup.parse(user_message) if self.browser_mode and not self.line_lookup else None
         self.cited_references = []
         self.applied_actions = set()
         self.reference_number = 0
@@ -319,9 +336,12 @@ class SingleModelAgent:
 
         last_failure = ""
         repeated_failure = 0
-        final_message = ""
+        lookup_repair_used = False
         format_retry_used = False
         format_retry_pending = False
+        targeted_read = None
+        targeted_read_used = False
+        key_snapshot = None
 
         try:
             if self.cancel_event.is_set():
@@ -362,77 +382,81 @@ class SingleModelAgent:
                         self.history.append({"role": "user", "content": repair_message(f"Resumed action failed: {result.content}")})
 
             for step in range(1, self.config.max_steps + 1):
-                self.observer({"type": "agent_step", "step": step, "max_steps": self.config.max_steps, "phase": "thinking"})
+                self.observer({"type": "agent_step", "step": step, "max_steps": self.config.max_steps,
+                               "phase": "reading" if targeted_read else "thinking"})
                 if self.cancel_event.is_set():
                     raise InterruptedError("Run cancelled before the next step.")
-                self._compact_if_needed(store, profile.context_size, step)
-                recovery_attempt = format_retry_pending
-                format_retry_pending = False
-                messages = self._messages(recover_format=recovery_attempt)
-                estimated = self._estimate_tokens(messages)
-                if self.browser_mode and estimated + (self.config.max_output_tokens or 1024) > profile.context_size:
-                    return self._end(store, RunState.FAILED, "The task and evidence do not fit the model context.")
-                # Keep browser tool calls within the shared run deadline. Use
-                # the template's switch without modifying the user's task.
-                compact_turn = self.browser_mode and profile.thinking_control == "template_kwargs"
-                enable_thinking = False if recovery_attempt or compact_turn else None
-                request = ModelRequest(
-                    temperature,
-                    self.config.max_output_tokens,
-                    enable_thinking=enable_thinking,
-                )
-                context_percent = min(100.0, (estimated / profile.context_size) * 100)
-                self.stream_callback(
-                    "status",
-                    f"📊 Context: ≈{estimated:,}/{profile.context_size:,} tokens "
-                    f"({context_percent:.1f}%)\n",
-                )
-                store.append("ContextPrepared", {"estimated_tokens": estimated, "message_count": len(messages)}, step)
-                store.append("ModelStarted", {
-                    "temperature": temperature,
-                    "output_limit": self.config.max_output_tokens,
-                    "attempt": "format_recovery" if recovery_attempt else "normal",
-                    "enable_thinking_requested": enable_thinking,
-                    "thinking_control": profile.thinking_control,
-                }, step)
+                if targeted_read is not None:
+                    parsed, targeted_read = targeted_read, None
+                else:
+                    self._compact_if_needed(store, profile.context_size, step)
+                    recovery_attempt = format_retry_pending
+                    format_retry_pending = False
+                    messages = self._messages(recover_format=recovery_attempt)
+                    estimated = self._estimate_tokens(messages)
+                    if self.browser_mode and estimated + (self.config.max_output_tokens or 1024) > profile.context_size:
+                        return self._end(store, RunState.FAILED, "The task and evidence do not fit the model context.")
+                    # Keep browser tool calls within the shared run deadline. Use
+                    # the template's switch without modifying the user's task.
+                    compact_turn = self.browser_mode and profile.thinking_control == "template_kwargs"
+                    enable_thinking = False if recovery_attempt or compact_turn else None
+                    request = ModelRequest(
+                        temperature,
+                        self.config.max_output_tokens,
+                        enable_thinking=enable_thinking,
+                    )
+                    context_percent = min(100.0, (estimated / profile.context_size) * 100)
+                    self.stream_callback(
+                        "status",
+                        f"📊 Context: ≈{estimated:,}/{profile.context_size:,} tokens "
+                        f"({context_percent:.1f}%)\n",
+                    )
+                    store.append("ContextPrepared", {"estimated_tokens": estimated, "message_count": len(messages)}, step)
+                    store.append("ModelStarted", {
+                        "temperature": temperature,
+                        "output_limit": self.config.max_output_tokens,
+                        "attempt": "format_recovery" if recovery_attempt else "normal",
+                        "enable_thinking_requested": enable_thinking,
+                        "thinking_control": profile.thinking_control,
+                    }, step)
 
-                response_parts: list[str] = []
-                reasoning_parts: list[str] = []
-                started = time.monotonic()
-                first_token_ms: int | None = None
-                self.stream_callback(
-                    "waiting",
-                    "🛠️ Retrying without thinking…" if recovery_attempt else "🧠 Thinking…",
-                )
-                for chunk in self.provider.stream(messages, request):
+                    response_parts: list[str] = []
+                    reasoning_parts: list[str] = []
+                    started = time.monotonic()
+                    first_token_ms: int | None = None
+                    self.stream_callback(
+                        "waiting",
+                        "🛠️ Retrying without thinking…" if recovery_attempt else "🧠 Thinking…",
+                    )
+                    for chunk in self.provider.stream(messages, request):
+                        if self.cancel_event.is_set():
+                            self.provider.cancel_current()
+                            raise InterruptedError("Run cancelled during model generation.")
+                        if chunk.first and first_token_ms is None:
+                            first_token_ms = int((time.monotonic() - started) * 1000)
+                            self.stream_callback(
+                                "status",
+                                f"⚡ First token: {first_token_ms / 1000:.2f}s\n",
+                            )
+                        if chunk.reasoning:
+                            reasoning_parts.append(chunk.reasoning)
+                            self.stream_callback("reasoning", chunk.reasoning)
+                        if chunk.text:
+                            response_parts.append(chunk.text)
+                            self.stream_callback("response", chunk.text)
+                    response = "".join(response_parts)
                     if self.cancel_event.is_set():
-                        self.provider.cancel_current()
                         raise InterruptedError("Run cancelled during model generation.")
-                    if chunk.first and first_token_ms is None:
-                        first_token_ms = int((time.monotonic() - started) * 1000)
-                        self.stream_callback(
-                            "status",
-                            f"⚡ First token: {first_token_ms / 1000:.2f}s\n",
-                        )
-                    if chunk.reasoning:
-                        reasoning_parts.append(chunk.reasoning)
-                        self.stream_callback("reasoning", chunk.reasoning)
-                    if chunk.text:
-                        response_parts.append(chunk.text)
-                        self.stream_callback("response", chunk.text)
-                response = "".join(response_parts)
-                if self.cancel_event.is_set():
-                    raise InterruptedError("Run cancelled during model generation.")
-                store.append("ModelResponse", {
-                    "response": response,
-                    "reasoning_chars": sum(map(len, reasoning_parts)),
-                    "duration_ms": int((time.monotonic() - started) * 1000),
-                    "first_token_ms": first_token_ms,
-                    "attempt": "format_recovery" if recovery_attempt else "normal",
-                    "enable_thinking_requested": enable_thinking,
-                }, step)
+                    store.append("ModelResponse", {
+                        "response": response,
+                        "reasoning_chars": sum(map(len, reasoning_parts)),
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                        "first_token_ms": first_token_ms,
+                        "attempt": "format_recovery" if recovery_attempt else "normal",
+                        "enable_thinking_requested": enable_thinking,
+                    }, step)
 
-                parsed = parse_response(response, profile.parser_name)
+                    parsed = parse_response(response, profile.parser_name)
                 if isinstance(parsed, InvalidResponse):
                     store.append("ParseFailed", asdict(parsed), step)
                     if recovery_attempt:
@@ -473,37 +497,37 @@ class SingleModelAgent:
                     "tool": parsed.name if isinstance(parsed, ToolCall) else None,
                     "argument_keys": sorted(parsed.arguments) if isinstance(parsed, ToolCall) else [],
                 }, step)
-                if isinstance(parsed, FinalMessage):
-                    self.history.append({"role": "assistant", "content": self._active_text(parsed.content)})
-                    accepted, reason = self._completion_allowed(parsed.content)
-                    if accepted:
-                        final_message = self._render_references(parsed.content)
-                        return self._end(store, RunState.COMPLETED, final_message)
-                    store.append("VerificationResult", {"status": "REJECTED", "reason": reason}, step)
-                    self.history.append({"role": "user", "content": repair_message(f"Premature final response: {reason}")})
-                    continue
+                if isinstance(parsed, ToolCall):
+                    if self.browser_mode and parsed.name not in {"list_files", "search", "read_file", "finish"} | self.reviewed_tools:
+                        self.history.append({"role": "user", "content": repair_message("Action is disabled for this task.")})
+                        continue
+                    validation = tools.validate(parsed)
+                    if not validation.valid:
+                        store.append("SchemaRejected", {"tool": parsed.name, "reason": validation.reason}, step)
+                        fingerprint = self._fingerprint(parsed.name, validation.reason, parsed.arguments)
+                        repeated_failure = repeated_failure + 1 if fingerprint == last_failure else 1
+                        last_failure = fingerprint
+                        if repeated_failure >= 2:
+                            return self._end(store, RunState.FAILED, f"Repeated invalid action: {validation.reason}")
+                        self.history.append({"role": "user", "content": repair_message(validation.reason)})
+                        continue
 
-                if self.browser_mode and parsed.name not in {"list_files", "search", "read_file", "finish"} | self.reviewed_tools:
-                    self.history.append({"role": "user", "content": repair_message("Action is disabled for this task.")})
-                    continue
-                validation = tools.validate(parsed)
-                if not validation.valid:
-                    store.append("SchemaRejected", {"tool": parsed.name, "reason": validation.reason}, step)
-                    fingerprint = self._fingerprint(parsed.name, validation.reason, parsed.arguments)
-                    repeated_failure = repeated_failure + 1 if fingerprint == last_failure else 1
-                    last_failure = fingerprint
-                    if repeated_failure >= 2:
-                        return self._end(store, RunState.FAILED, f"Repeated invalid action: {validation.reason}")
-                    self.history.append({"role": "user", "content": repair_message(validation.reason)})
-                    continue
-
-                if parsed.name == "finish":
-                    accepted, reason = self._completion_allowed(str(parsed.arguments["message"]))
-                    store.append("VerificationResult", {"status": "PASSED" if accepted else "REJECTED", "reason": reason}, step)
+                if isinstance(parsed, FinalMessage) or parsed.name == "finish":
+                    direct = isinstance(parsed, FinalMessage)
+                    answer = parsed.content if direct else str(parsed.arguments["message"])
+                    if direct:
+                        self.history.append({"role": "assistant", "content": self._active_text(answer)})
+                    accepted, reason = self._completion_allowed(answer)
+                    if not direct or not accepted:
+                        store.append("VerificationResult", {"status": "PASSED" if accepted else "REJECTED", "reason": reason}, step)
                     if accepted:
-                        final_message = self._render_references(str(parsed.arguments["message"]))
-                        return self._end(store, RunState.COMPLETED, final_message)
-                    self.history.append({"role": "user", "content": repair_message(f"finish rejected: {reason}")})
+                        return self._end(store, RunState.COMPLETED, self._render_references(answer))
+                    if self.browser_mode and (self.key_lookup or mentions_line(user_message) or mentions_line(answer)):
+                        if lookup_repair_used or step == self.config.max_steps:
+                            return self._key_failure(store) if self.key_lookup else self._line_failure(store)
+                        lookup_repair_used = True
+                    prefix = "Premature final response" if direct else "finish rejected"
+                    self.history.append({"role": "user", "content": repair_message(f"{prefix}: {reason}")})
                     continue
 
                 activity = {"type": "tool_activity", "id": str(step), "name": parsed.name, "status": "running"}
@@ -562,6 +586,7 @@ class SingleModelAgent:
                     store.append("PolicyAllowed", {"tool": parsed.name, "risk": risk, "mode": self.config.mode}, step)
                     result = self._execute(tools, parsed, store, action_state, step, preview)
 
+                read = None
                 if self.browser_mode:
                     status = result.status if result.status in {"OK", "FAILED", "REJECTED", "CANCELLED", "CONFLICT",
                                                                 "UNAVAILABLE", "TIMED_OUT", "DECLINED"} else "FAILED"
@@ -572,9 +597,10 @@ class SingleModelAgent:
                             self.applied_actions.add(parsed.name)
                             # The approved action may have changed any previous source.
                             self.references.clear()
-                    if status == "OK" and parsed.name == "read_file" and result.metadata and target == result.metadata.get("path") and len(result.content) + 32 <= 16_384:
-                        event["target"] = target
-                        event["output"] = result.content
+                    if parsed.name == "read_file":
+                        read = ReadEvidence.capture(store.run_id, str(step), target, parsed.arguments, result)
+                        if read:
+                            event.update(target=read.path, output=result.content)
                     self.observer(event)
                     if reviewing and status != "OK":
                         if self.cancel_event.is_set() or status == "CANCELLED":
@@ -593,13 +619,10 @@ class SingleModelAgent:
 
                 if self.cancel_event.is_set():
                     raise InterruptedError("Run cancelled after tool execution.")
-                if (self.browser_mode and parsed.name == "read_file" and result.status == "OK"
-                        and result.metadata and target == result.metadata.get("path")
-                        and len(result.content) + 32 <= 16_384):
+                if read:
                     self.reference_number += 1
                     reference = f"E{self.reference_number}"
-                    self.references[reference] = dict(result.metadata)
-                    self.references[reference].update(run_id=store.run_id, action_id=str(step))
+                    self.references[reference] = read
                     result.content = f"[{reference}] {result.content}"
                 self._record_result(parsed, result, store, step)
                 self.history.append({"role": "user", "content": observation_message(parsed.name, result.status, self._active_text(result.content))})
@@ -609,6 +632,43 @@ class SingleModelAgent:
                     return self._end(store, RunState.CONFLICT, result.content)
                 if result.status == "CANCELLED":
                     raise InterruptedError(result.content)
+
+                if self.key_lookup and parsed.name == "read_file" and target == self._lookup_path():
+                    stamp = result.metadata.get("fingerprint")
+                    if (not target or result.status != "OK" or result.metadata.get("path") != target
+                            or not stamp or (key_snapshot is not None and stamp != key_snapshot)):
+                        return self._key_failure(store)
+                    key_snapshot = stamp
+                    decision = self.key_lookup.inspect(self.workspace, store.run_id, target, stamp, self.references)
+                    if self.cancel_event.is_set():
+                        raise InterruptedError("Run cancelled during key verification.")
+                    if decision.failure:
+                        return self._key_failure(store, decision.failure, decision.citations)
+                    if decision.next_range:
+                        start, end = decision.next_range
+                        if step >= self.config.max_steps or (not read and
+                                (parsed.arguments.get("start_line", 1), parsed.arguments.get("end_line", 200)) == (start, end)):
+                            return self._key_failure(store)
+                        targeted_read = ToolCall("read_file", {"path": target, "start_line": start, "end_line": end},
+                                                 "controller", "read matching assignments")
+                        continue
+                    self.cited_references = list(decision.citations)
+                    store.append("VerificationResult", {"status": "PASSED", "reason": "Verified literal assignments."}, step)
+                    return self._end(store, RunState.COMPLETED, decision.render(self.key_lookup.key))
+
+                if self.line_lookup and parsed.name == "read_file" and target == self._lookup_path():
+                    # Never treat the whole-file hash check as having shown the model an unread line.
+                    facts = self._line_facts(self.references)
+                    missing = next((n for n in self.line_lookup.numbers if n not in facts), None)
+                    if missing is None:
+                        return self._finish_lines(store, step, facts)
+                    if (not targeted_read_used and step < self.config.max_steps and result.status == "OK"
+                            and (not read or read.line(missing) is None)):
+                        targeted_read = ToolCall("read_file", {"path": target, "start_line": missing,
+                                                               "end_line": missing}, "controller", "targeted read")
+                        targeted_read_used = True
+                        continue
+                    return self._line_failure(store)
 
             return self._end(store, RunState.FAILED, f"Maximum step count ({self.config.max_steps}) reached.")
         except (KeyboardInterrupt, InterruptedError) as error:
@@ -801,6 +861,54 @@ class SingleModelAgent:
         if call.name in {"list_files", "search", "read_file"} and result.status == "OK":
             self.evidence_tools.add(call.name)
 
+    def _lookup_path(self) -> str | None:
+        lookup = self.line_lookup or self.key_lookup
+        assert lookup is not None
+        try:
+            return self.workspace.relative(self.workspace.resolve(lookup.path, file_required=True))
+        except (ValueError, OSError, RuntimeError):
+            return None
+
+    def _key_failure(self, store: EventStore, reason: str = "unverified_key",
+                     sources: tuple[Citation, ...] = ()) -> RunResult:
+        result = self._end(store, RunState.FAILED, key_failure_message(reason, sources), failure_code=reason)
+        # A v1 error carries no source links. Keep proof of the conflicting
+        # line numbers private until the service rechecks them before saving.
+        result.sources = sources
+        return result
+
+    def _line_facts(self, refs) -> dict[int, tuple[str, str]]:
+        """A source must prove the location, version and exact key together."""
+        assert self.line_lookup is not None
+        path = self._lookup_path()
+        facts = {}
+        for tag in dict.fromkeys(refs):
+            read = self.references[tag]
+            if read.path != path or not read.current(self.workspace, self.current_store.run_id):
+                continue
+            for number in self.line_lookup.numbers:
+                value = self.line_lookup.value(read, number)
+                if value is not None:
+                    facts[number] = (tag, value)
+        return facts
+
+    def _line_failure(self, store: EventStore) -> RunResult:
+        return self._end(store, RunState.FAILED, "The requested line could not be verified.",
+                         failure_code="unverified_line")
+
+    def _finish_lines(self, store: EventStore, step: int, facts: dict[int, tuple[str, str]]) -> RunResult:
+        assert self.line_lookup is not None
+        sections = []
+        for number in self.line_lookup.numbers:
+            tag, value = facts[number]
+            read = self.references[tag]
+            self.cited_references.append(Citation(tag, read, number))
+            sections.append(f"Line {number} [{tag}: {read.path} · {number}–{number}]\n\n{literal_block(value)}")
+        if self.cancel_event.is_set():
+            raise InterruptedError("Run cancelled before completion.")
+        store.append("VerificationResult", {"status": "PASSED", "reason": "Verified the requested lines."}, step)
+        return self._end(store, RunState.COMPLETED, "\n\n".join(sections))
+
     def _completion_allowed(self, answer: str = "") -> tuple[bool, str]:
         assert self.requirements is not None
         if self.cancel_event.is_set():
@@ -809,19 +917,31 @@ class SingleModelAgent:
             refs = re.findall(r"\[(E\d+)\]", answer)
             if (not refs and not self.applied_actions) or any(ref not in self.references for ref in refs):
                 return False, "cite a known reference from a complete file read"
-            for ref in set(refs):
-                evidence = self.references[ref]
-                try:
-                    path = self.workspace.resolve(str(evidence["path"]), file_required=True)
-                    with path.open("rb") as source:
-                        data = source.read(2 * 1024 * 1024 + 1)
-                    if len(data) > 2 * 1024 * 1024:
-                        return False, "cited source grew too large; read it again"
-                    digest = hashlib.sha256(data).hexdigest()
-                except (OSError, ValueError):
-                    return False, "cited source is no longer accessible; read it again"
-                if digest != evidence["fingerprint"]:
-                    return False, "cited source changed; read it again"
+            if any(not self.references[ref].current(self.workspace, self.current_store.run_id) for ref in set(refs)):
+                return False, "cited source changed or is unavailable; read it again"
+            # Check both the request and volunteered numbered claims before the
+            # approved-action shortcut. An edit cannot prove a file observation.
+            if self.key_lookup:
+                path = self._lookup_path()
+                cited = {tag: self.references[tag] for tag in refs}
+                if not path or not cited or any(read.path != path for read in cited.values()):
+                    return False, "read the named file and cite its exact assignment"
+                stamp = next(iter(cited.values())).fingerprint
+                decision = self.key_lookup.inspect(self.workspace, self.current_store.run_id, path, stamp, cited)
+                if not decision.accepts(answer):
+                    return False, "the proposed answer does not match all verified definitions"
+            elif self.line_lookup:
+                facts = self._line_facts(refs)
+                if set(facts) != set(self.line_lookup.numbers):
+                    return False, "read the requested file, line and exact key before answering"
+                if not self.line_lookup.matches(answer, facts):
+                    return False, "the proposed value or citation does not match the requested line"
+            elif requests_line_fact(self.requirements.user_goal):
+                # A partial match (e.g. "and why?") must not silently discard
+                # requested facts and complete on an unrelated receipt.
+                return False, "the whole numbered request could not be verified"
+            elif mentions_line(answer) and not supported_line_claims(answer, self.references):
+                return False, "read and cite the exact numbered line before answering"
             if self.applied_actions:
                 return True, "An approved action completed."
         if self.requirements.task_kind == "mutation" and not self.changed_paths:
@@ -845,11 +965,10 @@ class SingleModelAgent:
         if not self.browser_mode:
             return answer
         ids = list(dict.fromkeys(re.findall(r"\[(E\d+)\]", answer)))
-        self.cited_references = [{"id": ref, **{key: self.references[ref][key] for key in
-                                  ("action_id", "path", "start_line", "end_line")}} for ref in ids]
+        self.cited_references = [Citation(ref, self.references[ref]) for ref in ids]
         def render(match: re.Match[str]) -> str:
             item = self.references[match.group(1)]
-            return f"[{match.group(1)}: {item['path']} · {item['start_line']}–{item['end_line']}]"
+            return f"[{match.group(1)}: {item.path} · {item.start_line}–{item.end_line}]"
         return re.sub(r"\[(E\d+)\]", render, answer)
 
     def _messages(self, *, recover_format: bool = False) -> list[dict[str, str]]:
@@ -1146,8 +1265,9 @@ class SingleModelAgent:
             RunState.CONFLICT: "RunFailed",
         }.get(state, "RunFailed")
         store.append(event, {"state": state.value, "message": message, "changed_paths": sorted(self.changed_paths)})
+        sources = tuple(self.cited_references) if state == RunState.COMPLETED else ()
         return RunResult(state, message, store.run_id, tuple(sorted(self.changed_paths)), store.text_log,
-                         self.cited_references if state == RunState.COMPLETED else [], failure_code)
+                         [item.display() for item in sources], failure_code, sources)
 
     @staticmethod
     def _fingerprint(*values: object) -> str:

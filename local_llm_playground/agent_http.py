@@ -19,6 +19,7 @@ from agent_runtime import AGENT_DEADLINE_SECONDS, AgentDeadlineExceeded, run_age
 from agent_recovery import Recovery, UncertainWrite, bind_run
 from single_model_agent.storage import workspace_identity
 from single_model_agent.agent import ReviewProposal
+from single_model_agent.key_lookup import KEY_FAILURES, key_failure_message
 
 
 REVIEW_SECONDS = 120
@@ -375,6 +376,11 @@ class AgentService:
                         review=review if grant.allow_edits or grant.allow_checks else None,
                     )
                     state = getattr(result.state, "value", str(result.state))
+                    # The source may have changed while the controller was closing.
+                    # Check once before producing either the saved or streamed answer.
+                    if getattr(result, "sources", None) or (state == "COMPLETED" and result.references):
+                        if not result.references_current(workspace, run_id):
+                            state = "UNVERIFIED"
             except AgentDeadlineExceeded:
                 state = "TIMED_OUT"
             except Exception:
@@ -414,8 +420,14 @@ class AgentService:
                     reason = last.get("status")
                     if conflict:
                         message = "The project changed. Review a fresh proposal before trying again."
+                    elif state == "UNVERIFIED":
+                        message = "The source or its reference changed before the answer could be saved. Try again."
+                    elif getattr(result, "failure_code", None) in KEY_FAILURES:
+                        message = key_failure_message(result.failure_code, result.sources)
                     elif getattr(result, "failure_code", None) == "invalid_model_response":
                         message = "The model could not produce a valid response."
+                    elif getattr(result, "failure_code", None) == "unverified_line":
+                        message = "The agent could not verify the requested line. Check the file, line number and key."
                     elif reason == "TIMED_OUT":
                         message = "Review expired. The action was skipped." if record.get("review_expired") else "The check timed out."
                     elif reason == "DECLINED":

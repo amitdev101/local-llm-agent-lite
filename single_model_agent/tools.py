@@ -566,11 +566,11 @@ class ToolRegistry:
         selected = lines[start - 1:end]
         content = "\n".join(f"{start + index}: {line}" for index, line in enumerate(selected))
         output = bounded(content or "<empty range>")
-        metadata = {}
+        # The snapshot also binds a narrower follow-up when the excerpt was
+        # empty or clipped. Only a complete range can become a citation.
+        metadata = {"path": self.workspace.relative(path), "fingerprint": sha256_bytes(raw)}
         if selected and any(line.strip() for line in selected) and output == content:
-            metadata = {"path": self.workspace.relative(path), "start_line": start,
-                        "end_line": start + len(selected) - 1,
-                        "fingerprint": sha256_bytes(raw)}
+            metadata.update(start_line=start, end_line=start + len(selected) - 1)
         return ToolResult("OK", output, metadata=metadata)
 
     def _edit_preview(self, args: dict[str, Any]) -> str:

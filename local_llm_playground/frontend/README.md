@@ -34,6 +34,10 @@ The **Workspace folder** field remembers up to ten confirmed paths in this brows
 
 Agent starts with read-only access. It can list, search and read files in the selected project. A citation confirms which lines the model read. Check the excerpt to judge its conclusion. If the model cannot provide a valid source, try naming a file or narrowing the question.
 
+For an exact lookup, try “What exact error_code is on line 201 of answer.txt?” Agent can read the requested line separately if the first excerpt misses it. It checks the file and the exact `error_code=` assignment and shows the value with its source. If the line is missing, the key differs or the source changed, Agent withholds the answer. Ask for an explanation separately.
+
+If you don’t know the line number, try “What is the exact error_code in answer.txt? If the file gives conflicting values, say so.” Once Agent reads the file, it checks the whole file for that case-sensitive key. It shows matching definitions and their locations. If you ask for a single value and the definitions disagree, Agent asks for a precedence rule. This lookup supports plain UTF-8 `key=value` files. Sections, interpolation and runtime overrides need separate checks.
+
 Each task starts with the text in the composer. Include any context you need, or use **Start from plan** to prepare an editable draft. Agent skips prior turns, attachments, web search and the chat queue. **Stop** ends the current run. If the connection drops, Fieldwork checks for a saved result without resending the task.
 
 Agent has a two-minute run limit that pauses during review. When the model's template supports a thinking switch, Agent turns thinking off for its own calls. Chat keeps your settings. The [local model pilot](./agent-plan.md#stage-3-local-model-pilot) covers Qwen3 and two LFM3 variants.
@@ -285,6 +289,9 @@ The review test approves a specific one-line patch to a disposable file and a re
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_review.py --create --screenshots
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_recovery.py --screenshots
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_create_recovery.py
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_unread_line.py
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_line_browser.py
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_key_browser.py
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_review.py --create --gguf '..\..\models\Qwen3-1.7B-Q8_0.gguf'
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_review.py --gguf '..\..\models\Qwen3-1.7B-Q8_0.gguf'
 ```
