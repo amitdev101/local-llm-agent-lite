@@ -188,7 +188,15 @@ def check_reconciliation(page, backend, folder, marker, worker):
     # Drop only the terminal record of a successfully committed run. The UI
     # must read the outcome by request ID without rerunning the task.
     modes(page).select_option("agent")
-    authorize(page, folder)
+    button(page, "Add").click()
+    button(page, "Workspace").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("textbox", name="Workspace folder").fill(str(folder))
+    button(dialog, "Check folder").click()
+    expect(dialog.get_by_role("checkbox", name="Review file edits")).not_to_be_checked()
+    expect(dialog.get_by_role("checkbox", name="Review project checks")).not_to_be_checked()
+    button(dialog, "Use workspace").click()
+    expect(dialog).to_be_hidden()
     count = worker.calls
     requests = []
 

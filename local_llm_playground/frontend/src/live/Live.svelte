@@ -13,7 +13,9 @@
   import AppearancePanel from './AppearancePanel.svelte'
   import { themes } from '../preferences'
   import { restore, persist, copyPrefs } from './appearance'
-  import { Session, type SearchChoice, type Thread } from './chat.svelte'
+  import { savedEditTargets } from './agentOutcome'
+  import { Session, type SearchChoice, type Thread, type RecoveryState } from './chat.svelte'
+  import Recovery from './Recovery.svelte'
   import { storage, read, write, prefix, options } from './local.svelte'
   import Answer from './Answer.svelte'
   import ModelPicker from './ModelPicker.svelte'
@@ -43,7 +45,7 @@
   const titles = {
     search:'Search chats',settings:'Appearance',model:'Local models',response:'Response settings',
     context:'Context usage', queue:'Edit queued prompt', consent:'Repeat web search?', nav:'Conversations',
-    workspace:'Workspace', commands:'Commands', add:'Add', activity:'Workspace activity',
+    workspace:'Workspace', recovery:'Review changes', commands:'Commands', add:'Add', activity:'Workspace activity',
     authorize:'Confirm workspace access', answer:'Answer actions', comparison:'Answers',
     chatLibrary:'Chat library', manage:'Manage chat', prompts:'Prompt library', downloads:'Get models',
     web:'Web search', addons:'Add-ons', expanded:'Expanded editor', files:'Attach files', file:'Attachment preview'
@@ -137,6 +139,30 @@
     try { await navigator.clipboard.writeText(text); notify('Copied to clipboard') }
     catch { notify('Clipboard unavailable. Select text to copy it.') }
   }
+  let recovery=$state.raw<RecoveryState|null>(null)
+  let recoveryRun=$state('')
+  let recoveryError=$state('')
+  let recovering=$state(false)
+  let configuringRecovery=false
+  let recoveryRequest=0
+  async function reviewChanges(checkpoint?:string) {
+    const t=active, run=t.last?.run_id
+    if (!run || !t.last?.recoverable || recovering) return
+    const request=++recoveryRequest
+    const undo=checkpoint && recovery ? {version:recovery.version,checkpoint_id:checkpoint} : undefined
+    if (!undo) recovery=null
+    recoveryRun=run
+    recoveryError=''
+    show('recovery')
+    if (!t.workspace) return
+    recovering=true
+    try {
+      const result=await session.reviewChanges(t,run,undo)
+      if (request===recoveryRequest && t===active && t.last?.run_id===run) recovery=result
+    } catch(e) {
+      if (request===recoveryRequest) {recovery=null; recoveryError=problem(e)}
+    } finally {if (request===recoveryRequest) recovering=false}
+  }
   function show(which:Sheet) {
     slash=false
     if (!open) previous=document.activeElement as HTMLElement
@@ -156,6 +182,10 @@
     if (['search','queue','commands','web','expanded'].includes(which)) tick().then(()=>document.getElementById('live-input')?.focus())
   }
   function dismiss() {
+    configuringRecovery=false
+    recoveryRequest++
+    recovery=null
+    recovering=false
     const customizing=sheet==='settings'
     if (customizing) prefs=copyPrefs(saved)
     if (sheet==='queue') session.editing=null
@@ -568,6 +598,9 @@
 
 {#snippet latestActions(t:Thread)}
   {#if t.last?.mode==='agent' && !session.runningId && t.loaded && !t.loading}
+    {#if t.last.recoverable && t.last.run_id}
+      <button class="row continue" onclick={()=>reviewChanges()}><RotateCcw size={14}/> Review changes</button>
+    {/if}
     {#if t.agentMode}
       <button class="row continue" onclick={()=>{chooseMode('chat');focusDraft()}}>
         <MessageSquare size={14}/> Back to Chat
@@ -678,6 +711,7 @@
               <div class="bubble" data-message-id={m.id}>{m.content}</div>
             {:else}
               {@const calls=m.status==='streaming' ? active.activity.items.filter(i=>i.run===m.id) : m.tool_activity}
+              {@const savedEdits=m.mode==='agent' && m.status==='interrupted' ? savedEditTargets(calls) : []}
               <article class="assistant" data-message-id={m.id}>
                 {@render author(m.mode==='agent'?'Agent':m.metrics?.model)}
                 {#if m.bookmarked}<div class="saved-answer"><Bookmark size={13} fill="currentColor"/>Bookmarked</div>{/if}
@@ -706,6 +740,7 @@
                 {/each}
                 {#if m.status==='interrupted' || m.status==='error'}
                   <p class="interruption">{m.error || (m.interruption_reason==='stopped'?'Response stopped':'Response interrupted')}</p>
+                  {#each savedEdits as target}<p class="interruption">Saved {target}.</p>{/each}
                 {/if}
               </article>
             {/if}
@@ -742,6 +777,17 @@
           <span>{active.error || models.error}</span>
           {#if models.error || !active.loaded}<button onclick={retryConnection}>Reconnect</button>{/if}
           {#if active.error && active.loaded}<button class="icon" aria-label="Dismiss error" onclick={()=>active.error=''}><X size={16}/></button>{/if}
+        </div>
+      {/if}
+      {#if active.agentMode && active.needsEditReview && !busy}
+        <div class="banner edit-hint" role="alert">
+          {#if models.status.agent?.reviewable?.includes('edit_file')}
+            <span>To create or change files, enable <strong>Review file edits</strong> and resend. You’ll approve each change.</span>
+            <button onclick={()=>show('workspace')}>Open workspace</button>
+          {:else}
+            <span>This server only supports read access for files. Restart with the updated backend to review edits.</span>
+          {/if}
+          {#if active.workspace}<button onclick={()=>session.submit(true)}>Send read-only</button>{/if}
         </div>
       {/if}
       {#if session.runningId && session.runningId!==active.id}
@@ -801,7 +847,7 @@
             {#if active.workspace}
               <button class="row" aria-label="Workspace access" title={active.workspace.path} onclick={()=>show('workspace')}>
                 <FolderOpen size={15}/><strong>{folderName(active.workspace.path)}</strong>
-                <span>{active.agentMode||active.planning||!active.workspace.allow_changes?'Read only':'Ask before changes'}</span><ChevronDown size={14}/>
+                <span>{active.agentMode ? (active.workspace.allow_edits && active.workspace.allow_checks ? 'Review edits and checks' : active.workspace.allow_edits ? 'Review edits' : active.workspace.allow_checks ? 'Review checks' : 'Read only') : active.planning||!active.workspace.allow_changes?'Read only':'Ask before changes'}</span><ChevronDown size={14}/>
               </button>
             {/if}
             {#if active.planning}
@@ -957,9 +1003,25 @@
             {#if active.search!==null}<button class="row" onclick={()=>{active.setSearch(null);dismiss()}}>Turn off</button>{/if}
             <button class="row primary" onclick={()=>{active.setSearch(webQuery.trim());dismiss();focusDraft()}}>Use search</button>
           </div>
+        {:else if sheet==='recovery'}
+          <Recovery folder={active.workspace?.path ?? ''} task={active.last?.request?.message ?? ''}
+            data={recovery} pending={recovering} error={recoveryError} allowEdits={!!active.workspace?.allow_edits}
+            configure={()=>{configuringRecovery=true;active.agentMode=true;show('workspace')}}
+            undo={checkpoint=>void reviewChanges(checkpoint)}
+            resume={()=>{
+              if (!recovery || !recovery.can_resume || recovering) return
+              session.resumeAgent(active,recoveryRun,recovery.version)
+              dismiss()
+            }}/>
         {:else if sheet==='workspace'}
-          <Workspace current={active.workspace} planning={active.planning} agent={active.agentMode} save={value=>{
+          <Workspace current={active.workspace} planning={active.planning} agent={active.agentMode} reviewable={models.status.agent?.reviewable ?? []} save={value=>{
             active.workspace=value
+            active.needsEditReview=false
+            if (configuringRecovery && value) {
+              configuringRecovery=false
+              void reviewChanges()
+              return
+            }
             dismiss()
             focusDraft()
           }}/>

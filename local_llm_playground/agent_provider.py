@@ -9,7 +9,7 @@ from single_model_agent.provider import ModelChunk, _profile_from_metadata
 
 
 class BorrowedProvider:
-    def __init__(self, runtime, model, model_path, context_size, *, seed=None, sampling=None):
+    def __init__(self, runtime, model, model_path, context_size, *, seed=None, sampling=None, json_actions=False):
         self.runtime, self.model = runtime, model
         self.model_path, self.context_size, self.seed = model_path, context_size, seed
         self._cancel = threading.Event()
@@ -17,6 +17,7 @@ class BorrowedProvider:
         self._active = False
         self._timer = None
         self.sampling = dict(sampling or {})
+        self.json_actions = json_actions
 
     def metadata(self):
         profile = _profile_from_metadata(self.model_path, getattr(self.model, "metadata", {}), self.context_size)
@@ -43,6 +44,8 @@ class BorrowedProvider:
                            max_tokens=min(request.max_output_tokens or 1024, remaining), stream=True)
             if self.seed is not None:
                 options["seed"] = self.seed
+            if self.json_actions:
+                options["response_format"] = {"type": "json_object"}
             if request.enable_thinking is not None:
                 if self.metadata().thinking_control != "template_kwargs":
                     raise RuntimeError("Thinking control is unavailable for this worker.")

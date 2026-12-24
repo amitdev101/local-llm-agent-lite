@@ -93,7 +93,7 @@ export type AgentReference = {id:string; action_id:string; path:string; start_li
 export type AgentEvent =
   | {type:'start'; run_id:string; message_id:string; control_token:string}
   | {type:'agent_step'; run_id:string; step:number; max_steps:number; phase:string}
-  | {type:'tool_activity'; run_id:string; id:string; name:string; status:string; target?:string; output?:string}
+  | {type:'tool_activity'; run_id:string; id:string; name:string; status:string; target?:string; output?:string; fingerprint?:string}
   | {type:'tool_wait'; run_id:string}
   | {type:'done'; run_id:string; answer:string; references:AgentReference[]; metrics:Record<string,unknown>|null}
   | {type:'stopped'; run_id:string; metrics:Record<string,unknown>|null}
@@ -112,13 +112,15 @@ function agentDecode(line:string):AgentEvent {
     case 'agent_step': if (keys([...common,'step','max_steps','phase']) && Number.isSafeInteger(v.step) && Number.isSafeInteger(v.max_steps) && v.step>0 && v.step<=v.max_steps && v.max_steps<=1000 && agentString(v.phase,256)) return v; break
     case 'tool_wait': if (keys(common)) return v; break
     case 'tool_activity':
-      if (keys([...common,'id','name','status','target','output']) && agentString(v.id,128)
-          && ['list_files','search','read_file'].includes(v.name)
-          && ['running','OK','FAILED','REJECTED','CANCELLED'].includes(v.status)
+      if (keys([...common,'id','name','status','target','output','fingerprint']) && agentString(v.id,128)
+          && ['list_files','search','read_file','edit_file','run_check'].includes(v.name)
+          && ['running','approval','OK','FAILED','REJECTED','CANCELLED','CONFLICT','TIMED_OUT','UNAVAILABLE','DECLINED'].includes(v.status)
           && (v.target===undefined || agentText(v.target,4096))
-          && (v.output===undefined || agentText(v.output,65536))) return v
+          && (v.output===undefined || agentText(v.output,65536))
+          && (v.fingerprint===undefined || (typeof v.fingerprint==='string' && /^[0-9a-f]{64}$/.test(v.fingerprint)))
+          && (v.status!=='approval' || (['edit_file','run_check'].includes(v.name) && agentString(v.target,4096) && agentText(v.output,65536) && typeof v.fingerprint==='string'))) return v
       break
-    case 'done': if (keys([...common,'answer','references','metrics']) && agentText(v.answer,1000000) && Array.isArray(v.references) && v.references.length>0 && v.references.length<=1000 && v.references.every((r:AgentReference)=>r && Object.keys(r).every(k=>['id','action_id','path','start_line','end_line'].includes(k)) && agentString(r.id,256) && agentString(r.action_id,256) && agentString(r.path,4096) && !/^(?:[\\/]|[a-z]:)/i.test(r.path) && !r.path.split(/[\\/]/).includes('..') && Number.isSafeInteger(r.start_line) && Number.isSafeInteger(r.end_line) && r.start_line>0 && r.end_line>=r.start_line) && metricsValid(v.metrics)) return v; break
+    case 'done': if (keys([...common,'answer','references','metrics']) && agentText(v.answer,1000000) && Array.isArray(v.references) && v.references.length<=1000 && v.references.every((r:AgentReference)=>r && Object.keys(r).every(k=>['id','action_id','path','start_line','end_line'].includes(k)) && agentString(r.id,256) && agentString(r.action_id,256) && agentString(r.path,4096) && !/^(?:[\\/]|[a-z]:)/i.test(r.path) && !r.path.split(/[\\/]/).includes('..') && Number.isSafeInteger(r.start_line) && Number.isSafeInteger(r.end_line) && r.start_line>0 && r.end_line>=r.start_line) && metricsValid(v.metrics)) return v; break
     case 'stopped': if (keys([...common,'metrics']) && metricsValid(v.metrics)) return v; break
     case 'error': if (keys([...common,'message','code']) && agentString(v.message,16384) && agentString(v.code,256)) return v; break
   }
@@ -142,19 +144,30 @@ export async function* agentRecords(stream:ReadableStream<Uint8Array>) {
     if (pending.trim()) yield agentDecode(pending)
   } finally { await reader.cancel().catch(()=>{}); reader.releaseLock() }
 }
-export async function agentGenerate(chatId:string, body:unknown, signal:AbortSignal, onEvent:(event:AgentEvent)=>void) {
+export async function agentGenerate(chatId:string, body:unknown, signal:AbortSignal, onEvent:(event:AgentEvent)=>void, review:{allow_edits?:boolean; allow_checks?:boolean}={}) {
   const response=await fetch('/api/chats/'+encodeURIComponent(chatId)+'/agent/runs', {method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal})
   if (!response.ok) throw new ApiError('Agent request failed',response.status)
   if (!response.body || !response.headers.get('content-type')?.includes('application/x-ndjson')) throw new Error('Missing Agent response stream.')
-  let run='', terminal=false
+  let run='', terminal=false, successfulReview=false
   const reads = new Map<string, string>()
+  const approvals = new Map<string, string>()
   for await (const event of agentRecords(response.body)) {
     if (terminal || (!run && event.type!=='start') || (run && (event.type==='start' || event.run_id!==run))) throw new Error('Invalid Agent event order.')
     if (!run) run=event.run_id
     if (event.type==='tool_activity') {
+      if ((event.name==='edit_file' && !review.allow_edits) || (event.name==='run_check' && !review.allow_checks) || (event.status==='approval' && !['edit_file','run_check'].includes(event.name))) throw new Error('Unexpected Agent review action.')
+      if (event.status==='approval') {
+        if (approvals.has(event.id)) throw new Error('Duplicate Agent review action.')
+        approvals.set(event.id,event.name)
+      }
+      if (['edit_file','run_check'].includes(event.name) && event.status==='OK') {
+        if (approvals.get(event.id)!==event.name) throw new Error('Agent action lacks review.')
+        successfulReview=true
+      }
       if (event.name==='read_file' && event.status==='OK' && event.target && event.output) reads.set(event.id, event.target)
       else if (event.status!=='running') reads.delete(event.id)
     }
+    if (event.type==='done' && !event.references.length && !successfulReview) throw new Error('Agent answer has no evidence.')
     if (event.type==='done' && event.references.some(ref => reads.get(ref.action_id) !== ref.path)) throw new Error('Agent reference does not match a successful read.')
     terminal=['done','stopped','error'].includes(event.type)
     onEvent(event)

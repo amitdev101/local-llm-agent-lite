@@ -102,6 +102,8 @@ class AgentRuntimeTests(unittest.TestCase):
             with self.assertRaises(AgentDeadlineExceeded):
                 run_agent(runtime, Workspace(root), "Find code", data_dir=Path(temp) / "data",
                           run_id="timeout", cancel_event=cancel, deadline_seconds=0.05)
+            log = next((Path(temp) / "data/logs").glob("*/*-agent-timeout.log.txt"))
+            self.assertIn('[RunTimedOut] step=0 {"deadline_seconds": 0.05}', log.read_text(encoding="utf-8"))
             self.assertTrue(cancel.is_set())
             self.assertTrue(runtime.llm.alive)
             self.assertFalse(runtime.generation_lock.locked())

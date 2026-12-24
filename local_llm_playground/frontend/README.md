@@ -1,6 +1,6 @@
 # Fieldwork · Local chat
 
-This directory contains the default browser client. Fieldwork includes [read-only Agent mode](#ask-agent-about-a-project) for questions about a local project. The [standalone client](../frontendStandalone/) serves the classic interface.
+This directory contains the default browser client. [Agent mode](#ask-agent-about-a-project) can answer project questions and [propose edits and checks](#review-edits-and-checks). The [standalone client](../frontendStandalone/) serves the classic interface.
 
 ## Run with a local model
 
@@ -26,21 +26,74 @@ The two clients use the same server, saved chats, model and load settings. Openi
 ### Ask Agent about a project
 
 1. Load a local model. Open the **Chat** menu beside the model picker and select **Agent**.
-2. Click **Choose folder**, enter your project folder, then select **Check folder**. Confirm the resolved path and select **Use workspace**.
+2. Click **Choose folder**. Accept the suggested folder, pick a recent workspace, or enter a full path and click **Check folder**. Confirm the path and select **Use workspace**.
 3. Ask a specific question, such as “Where does this project validate a model path? Cite the lines that handle a missing file.” Send the task and follow the file reads in **Activity**.
 4. Select a file and line range below the answer to inspect the excerpt the model read. **Back to Chat** keeps the model loaded. **Edit task** lets you revise the question before sending a new run.
 
-Agent can list, search and read files in the selected project. It cannot edit files, run checks or execute shell commands. A citation confirms which lines the model read. Check the excerpt to judge its conclusion. If the model cannot provide a valid source, try naming a file or narrowing the question.
+The **Workspace folder** field remembers up to ten confirmed paths in this browser and preselects the last one you used. If there’s no history or the last folder is missing, Fieldwork creates or reuses `workspaceLLM/` in the repository root. Open **Recent workspaces** and click **Clear** to forget saved paths. Your files stay in place. Reloading clears workspace permissions.
+
+Agent starts with read-only access. It can list, search and read files in the selected project. A citation confirms which lines the model read. Check the excerpt to judge its conclusion. If the model cannot provide a valid source, try naming a file or narrowing the question.
 
 Each task starts with the text in the composer. Include any context you need, or use **Start from plan** to prepare an editable draft. Agent skips prior turns, attachments, web search and the chat queue. **Stop** ends the current run. If the connection drops, Fieldwork checks for a saved result without resending the task.
 
-Agent has a two-minute time limit. When the model's template supports a thinking switch, Agent turns thinking off for its own calls. Chat keeps your settings. The [local model pilot](./agent-plan.md#stage-3-local-model-pilot) covers Qwen3 and two LFM3 variants.
+Agent has a two-minute run limit that pauses during review. When the model's template supports a thinking switch, Agent turns thinking off for its own calls. Chat keeps your settings. The [local model pilot](./agent-plan.md#stage-3-local-model-pilot) covers Qwen3 and two LFM3 variants.
 
 The conversation keeps the question, answer, file locations and activity summaries. Live excerpts and folder access expire on reload. Reconnect the folder and send a new task to read the files again. The [integration plan](./agent-plan.md) covers the runtime and verification checks.
 
-Use Ctrl/Cmd+K to find chats by title. Pin a chat in its header. [Compare all four themes](../../README.md#fieldwork-themes) or open **Settings** to switch between Default, ChatGPT, Claude and GitHub Copilot. Drafts, appearance and per-chat response edits stay in this browser. Queues survive a refresh within the same tab. The server stores submitted messages. Fieldwork asks before repeating a saved web search on Retry or Resume.
+### Review edits and checks
+
+Try “Create a Python file named helloworld.py that prints Hello, World!” in an empty folder. If you send a direct file creation request with edits disabled, Fieldwork keeps it in the composer. Click **Open workspace**, enable **Review file edits**, choose **Use workspace**, and send again. Check the proposed file before choosing **Approve once**. **Send read-only** lets you ask for an explanation with edits and project checks disabled for that turn.
+
+1. In **Agent**, click the folder chip or **Choose folder** and check the project path. Enable **Review file edits**, **Review project checks**, or both, then click **Use workspace**. These choices let Agent propose actions. Each action still requires a separate decision.
+2. Ask for a small, specific change. For example, “In parser.py, rename the local variable result to parsed_value and run the Python lint check.”
+3. Review the full target path and diff. Quoted lines show spaces and line endings, including `\r\n` and `\n`. **Approve once** applies only this proposal. If a file changes during review, ask for a fresh proposal. Agent skips edits that cannot fit in a complete preview.
+4. For a check, review the registered profile, working directory, executable and arguments. **Only approve checks in projects you trust.** A test runner can execute project code with your account's permissions and affect files outside the selected folder. Agent cannot submit arbitrary shell commands. Inspect the result and any truncated output in **Activity**.
+
+To approve with the keyboard, focus **Approve once** and press Space. Enter and closing the panel leave the request pending. **Review action** reopens it. A decision expires after two minutes. **Decline** or **Stop** prevents the pending action. Changes already applied remain on disk, even if a later check fails.
+
+### Recover an Agent edit
+
+An Agent run can stop or fail after saving a file. Check the saved paths and **Activity** before sending the task again. Fieldwork keeps a new draft you typed and avoids refilling a request that may already have changed the project.
+
+Open **Review changes** beneath the latest Agent reply. After a reload, choose **Workspace settings**, reconnect the original folder and enable **Review file edits**. Load the same model file. The dialog lists the files created, edited or undone for this task.
+
+If a write started but the Agent could not verify completion, undo and resume stay unavailable. Inspect the file before deciding what to change next.
+
+- **Undo latest edit** names the file it will restore or remove. Choose **Confirm undo** to apply that one reversal. If the file or its backup changed, Fieldwork stops. Undo covers approved file edits only. A project check can have other effects.
+- **Review and resume** starts a new run for an interrupted or failed task. It keeps your original request, checks completed file changes and asks again before each new action. Previously handled files, including edits you undid, are protected from repeat edits during resume. Start a new task to change one of those files deliberately.
+
+Recovery is available on the latest turn of the original chat for edit-enabled runs recorded with this feature. A branch or imported backup does not carry recovery access. Permanently deleting the chat removes its recovery links. Private checkpoints under `local_llm_playground/data/agent/snapshots/` may contain previous file contents and remain on disk with the logs.
+
+### Find Agent logs
+
+Open `single_model_agent/single_model_agent_data/logs/` and choose today’s date. Browser and terminal Agent runs share this folder by default. Filenames start with local time in hours, minutes, seconds and milliseconds. The run ID pairs each readable timeline with its JSONL events. Runs crossing midnight continue in the next day’s folder. Paths below are relative to the repository root.
+
+| What to inspect | Location |
+| --- | --- |
+| Readable Agent timeline | `single_model_agent/single_model_agent_data/logs/YYYY-MM-DD/HH-MM-SS-fff-agent-<run-id>.log.txt` |
+| Structured Agent events | Same folder and filename prefix with the `.jsonl` extension |
+| Playground server messages | `local_llm_playground/logs/YYYY-MM-DD/HH-MM-SS-fff-playground.log.txt` |
+| Browser recovery records | `local_llm_playground/data/agent/runs/<run-id>.jsonl` |
+| Browser chat transcripts | `local_llm_playground/data/chats/<chat-id>.jsonl` |
+
+Browser Agent diagnostics include step numbers, timing, tool names and outcomes. Open **Activity** for the live results. The logs omit prompts, model output and file contents. Event timestamps in JSONL use UTC. Terminal logs may contain project text. Use `--data-dir` to put terminal logs under a custom runtime directory.
+
+From PowerShell at the repository root, follow the most recently updated Agent log with
+
+```powershell
+Get-ChildItem -LiteralPath .\single_model_agent\single_model_agent_data\logs -Recurse -File -Filter '*.log.txt' |
+  Sort-Object LastWriteTime -Descending |
+  Select-Object -First 1 |
+  ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 20 -Wait }
+```
+
+Press Ctrl+C to stop following the file. A new run starts a new log.
+
+If a log ends with `RunInterrupted`, search for the same run ID in the matching chat transcript. The assistant record includes the final status and, when available, the error message or interruption reason. New logs also record `RunTimedOut` when the Agent hits its deadline. Older browser timelines may still be under `local_llm_playground/data/agent/logs/`.
 
 ## Work with models, files and saved chats
+
+Use Ctrl/Cmd+K to find chats by title. Pin a chat in its header. [Compare all four themes](../../README.md#fieldwork-themes) or open **Settings** to switch between Default, ChatGPT, Claude and GitHub Copilot. Drafts, appearance and per-chat response edits stay in this browser. Queues survive a refresh within the same tab. The server stores submitted messages. Fieldwork asks before repeating a saved web search on Retry or Resume.
 
 | Action | Where to find it |
 | --- | --- |
@@ -106,7 +159,7 @@ Fieldwork saves to `playground.frontend2.appearance.v1`. Earlier Fieldwork setti
 
 Open **Commands** or press Ctrl/Cmd+K to find actions and chats. You can also type `/` in an empty composer. Escape dismisses the suggestions and keeps the text. Use `/focus` to hide the panels and **Exit focus** to restore them.
 
-1. Choose **+ → Workspace**, enter a full project folder path and select **Check folder**. Confirm the resolved path, leave **Read only** selected and choose **Use workspace**. The model can list, search and read eligible files inside the selected project. Tool support varies by model. Open **Activity** to see which actions actually ran.
+1. Choose **+ → Workspace**. Use the suggested folder, select a recent workspace, or enter a full project folder path and select **Check folder**. Confirm the path, leave **Read only** selected and choose **Use workspace**. The model can list, search and read eligible files inside the selected project. Tool support varies by model. Open **Activity** to see which actions actually ran.
 2. Select **/plan** to draft a plan and verification steps. You can edit the prompt. This turn stays read-only even when changes are enabled, including when queued. **Exit plan** removes the restriction on an unsent draft.
 3. To request an edit, select the folder chip, choose **Ask before changes** and confirm. Send a new prompt. Inspect the exact proposed edit or check, then **Approve once** or **Decline**. Select a line number to add a note to the draft. The note stays unsent. For an eligible edit, choose **Activity → Undo edit** and confirm the file. The server rejects undo if the file has changed since the edit.
 4. To compare answers, load the desired model, then use **… → Run alternative** under a completed answer. Review settings and confirm. Fieldwork opens the original and alternative together when both finish. **Regenerate** keeps the original prompt and settings. **Edit prompt** starts a distinct conversation. **Compare answers** and `/compare` display saved results without starting inference.
@@ -209,6 +262,7 @@ Use the appearance test to check the four sections at desktop and mobile sizes, 
 The coding checks use a disposable Python project. The deterministic run exercises workspace permissions, planning, approvals, conflict handling, undo, branch recovery and mobile review. The optional model run asks one read-only question and reports the observed call and answer.
 
 ```powershell
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_workspace_history.py --screenshots
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_coding.py --screenshots
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_coding.py --gguf '..\..\models\Qwen3-1.7B-Q8_0.gguf'
 ```
@@ -222,6 +276,17 @@ The Agent check uses a temporary project with a random error code and a decoy fi
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_agent.py --gguf '..\..\models\Qwen3-1.7B-Q8_0.gguf'
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_agent.py --gguf '..\..\models\LFM3-1.7B-Q4_K_M.gguf'
 & '..\..\.venv\Scripts\python.exe' -B scripts/check_agent.py --gguf '..\..\models\LFM3-1.7B-Q6_K.gguf'
+```
+
+The review test approves a specific one-line patch to a disposable file and a registered Python compilation check. The scripted run also tests declining on mobile, closing and reopening a review, Enter on the approval button and resetting workspace access after reload.
+
+```powershell
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_review.py --screenshots
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_review.py --create --screenshots
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_recovery.py --screenshots
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_create_recovery.py
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_review.py --create --gguf '..\..\models\Qwen3-1.7B-Q8_0.gguf'
+& '..\..\.venv\Scripts\python.exe' -B scripts/check_agent_review.py --gguf '..\..\models\Qwen3-1.7B-Q8_0.gguf'
 ```
 
 ## Offline smoke tests

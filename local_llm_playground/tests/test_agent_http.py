@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi import HTTPException
-from agent_http import AgentDeadlineExceeded, AgentService, RunRequest
+from agent_http import AgentDeadlineExceeded, AgentService, GrantRequest, RunRequest, WorkspaceGrant
 
 
 class AgentHttpTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class AgentHttpTests(unittest.TestCase):
         reads = iter([[], [{"request_id": "req"}]])
         backend.read_events = lambda _: next(reads)
         service = AgentService(backend)
-        service.grants["grant"] = (time.monotonic() + 10, "chat", "path", "identity", "id")
+        service.grants["grant"] = WorkspaceGrant(time.monotonic() + 10, "chat", "path", "identity", "id", (0, 0))
         values = RunRequest(request_id="req", task="task", expected_model_path="model",
                             model_instance_id="id", grant="grant")
         with self.assertRaises(HTTPException) as error:
@@ -64,7 +64,7 @@ class AgentHttpTests(unittest.TestCase):
                 append_event=lambda _, event: events.append(event))
             service = AgentService(backend)
             with patch("agent_http.workspace_identity", return_value="identity"), patch("agent_http.run_agent") as runner:
-                grant = service.grant("chat", SimpleNamespace(path=str(root), expected_model_path=runtime.model_path, model_instance_id="id"))["grant"]
+                grant = service.grant("chat", GrantRequest(path=str(root), expected_model_path=runtime.model_path, model_instance_id="id"))["grant"]
                 response = service.start("chat", RunRequest(request_id="req", task="task", expected_model_path=runtime.model_path, model_instance_id="id", grant=grant))
                 self.assertTrue(runtime.generation_lock.locked())
                 runner.assert_not_called()

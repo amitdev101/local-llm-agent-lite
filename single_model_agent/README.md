@@ -501,14 +501,13 @@ Default root, relative to the directory from which the agent is started:
 ./single_model_agent_data/
 ```
 
-Use `--data-dir <path>` when an explicit alternative location is required.
+The terminal and browser Agent write daily logs to `single_model_agent/single_model_agent_data/logs/YYYY-MM-DD/` under the repository root. This location stays the same when you launch the terminal from another folder. An explicit `--data-dir <path>` puts terminal logs under `<path>/logs/`. Other terminal runtime data follows the launch directory or your explicit override.
 
 Layout:
 
 ```text
 single_model_agent_data/
 ├── archives/<run-id>/context-*.txt
-├── logs/<YYYY-MM-DD>/<run-id>.log.txt
 ├── runs/<run-id>.jsonl
 ├── sessions/<workspace-hash>/<session-id>.jsonl
 ├── snapshots/<run-id>/<checkpoint-id>/
@@ -524,7 +523,8 @@ single_model_agent_data/
 - Critical boundaries call `flush()` and `fsync()`.
 - An incomplete final JSONL line can be ignored after a crash; corruption earlier in a log fails
   recovery.
-- Human logs bound large payloads; structured logs retain the controller interpretation.
+- Daily logs pair a readable `HH-MM-SS-fff-agent-<run-id>.log.txt` with a matching `.jsonl` event log. Filenames and text timelines use local time. JSONL uses UTC. After midnight, new events go into the next date folder.
+- Human logs bound large payloads. Browser Agent diagnostics omit prompts, file contents and raw responses. Terminal logs can include project text.
 - Known credential patterns are redacted, but logs may still contain local source/model text needed
   for diagnosis. Protect the data directory accordingly.
 

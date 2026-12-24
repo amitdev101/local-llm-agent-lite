@@ -3,8 +3,9 @@ import { ModelsState, type ResponseSettings } from './models.svelte'
 import { forgetChat, options, read, readDraft, readQueue, write, type Pending } from './local.svelte'
 import { compose, type Attachment } from './attachments'
 import { ActivityState, type ToolActivity } from './activity.svelte'
-import { access, scope, type Workspace, type AccessCheck } from './workspace'
+import { access, asksForFileEdit, scope, type Workspace, type AccessCheck } from './workspace'
 import type { BranchChoice } from './compare'
+import { restoreAgentDraft } from './agentOutcome'
 
 type Summary = {id:string; title:string; visibility:string; pinned:boolean}
 type SavedRequest = ResponseSettings & {request_id:string; message:string; web_query?:string}
@@ -15,6 +16,11 @@ export type Message = {
   tool_activity?:ToolActivity[]
   mode?:string; run_id?:string; references?:AgentReference[]
   bookmarked?:boolean
+  recoverable?:boolean
+}
+export type RecoveryState = {
+  edits:{path:string; created:boolean; undone:boolean; checkpoint_id:string}[]
+  latest_checkpoint_id:string|null; can_resume:boolean; version:string
 }
 type Detail = Summary & {messages:Message[]; settings:Partial<ResponseSettings>}
 type Preview = {prompt_tokens:number; context_size:number; trimmed_messages:number; tool_tokens:number;
@@ -36,6 +42,7 @@ export class Thread {
   get composed() {return this.missing?'':compose(this.draft,this.files)}
   planning = $state(false)
   agentMode = $state(false)
+  needsEditReview = $state(false)
   workspace = $state.raw<Workspace|null>(null)
   activity = new ActivityState()
   alternate = $state<string|null>(null)
@@ -116,6 +123,7 @@ export class Thread {
     this.edit(this.draft)
   }
   edit(value:string, planning=this.planning) {
+    this.needsEditReview = false
     this.draft = value
     this.planning = planning
     this.revision++
@@ -131,6 +139,7 @@ export class Thread {
     if (useOther && this.alternate !== null) {
       const other=readDraft(this.id)
       for (const file of this.files) if (!other.files.some(f=>f.id===file.id)) write('file.'+file.id,null,true)
+      this.needsEditReview = false
       this.draft = other.text
       this.planning = other.planning
       this.files = other.files
@@ -357,11 +366,11 @@ export class Session {
     return {message,request_id:crypto.randomUUID(),expected_model_path:this.models.status.model_path,
       options:options(t.options)}
   }
-  submit() {
+  submit(readOnly=false) {
     const t = this.active
     const text = t.draft.trim()
     if (!this.canSend || (!text && !t.files.length) || t.missing) return
-    if (t.agentMode) { void this.runAgent(t,text); return }
+    if (t.agentMode) { void this.runAgent(t,text,readOnly); return }
     const item = this.pending(t,text)
     if (t.search!==null) {
       item.webQuery=t.search.trim() || text
@@ -381,13 +390,44 @@ export class Session {
     }
     void this.dispatch(t,item,'send')
   }
-  private async runAgent(t:Thread, task:string) {
+  async reviewChanges(t:Thread, run:string, undo?:{version:string;checkpoint_id:string}) {
+    const workspace=t.workspace, model=this.models.status
+    if (!workspace || !model.agent?.model_instance_id || !this.models.ready)
+      throw new Error('Load the original model and reconnect the workspace.')
+    if (this.current || t.last?.run_id!==run) throw new Error('The conversation changed. Review the latest run.')
+    const {grant}=await api<{grant:string}>(path(t.id)+'/agent/grants',{
+      path:workspace.path, expected_model_path:model.model_path, model_instance_id:model.agent.model_instance_id,
+      allow_edits:!!undo && workspace.allow_edits===true, allow_checks:false
+    })
+    if (t!==this.active || workspace!==t.workspace || run!==t.last?.run_id)
+      throw new Error('The workspace changed. Review changes again.')
+    const endpoint=path(t.id)+'/agent/runs/'+encodeURIComponent(run)+(undo?'/undo':'/recovery')
+    const data=await api<RecoveryState>(endpoint,{grant,...undo})
+    if (undo) await this.fetchThread(t)
+    return data
+  }
+  resumeAgent(t:Thread, run:string, version:string) {
+    const task=t.last?.request?.message
+    if (!task || t!==this.active || run!==t.last?.run_id || !t.workspace?.allow_edits || !this.canSend) {
+      t.error='Check the current model, task and workspace before resuming.'
+      return
+    }
+    t.agentMode=true
+    void this.runAgent(t,task,false,{resume_from:run,recovery_version:version})
+  }
+  private async runAgent(t:Thread, task:string, readOnly:boolean, resume?:{resume_from:string;recovery_version:string}) {
     if (this.current || this.runningId || t.queue.length) {
       t.error='Wait for the current reply and clear the queue before starting Agent.'
       return
     }
-    if (!t.workspace) { t.error='Choose and check a folder before starting Agent.'; return }
     if (t.files.length || t.search!==null) { t.error='Remove attachments and web search, or continue in Chat.'; return }
+    if (!readOnly && !t.workspace?.allow_edits && asksForFileEdit(task)) {
+      t.error=''
+      t.needsEditReview=true
+      return
+    }
+    if (!t.workspace) { t.error='Choose and check a folder before starting Agent.'; return }
+    t.needsEditReview=false
 
     const workspace=t.workspace, revision=t.revision, item=this.pending(t,task)
     const instance=this.models.status.agent?.model_instance_id
@@ -398,6 +438,7 @@ export class Session {
     this.clearPreview()
     t.error=t.notice=''
     let submitted=false, clearedRevision:number|undefined, failure='', outcome=''
+    let failedActivity:ToolActivity[] | undefined
     try {
       const status=await this.models.refresh()
       if (status.agent?.version!==1 || !instance || status.agent.model_instance_id!==instance ||
@@ -408,9 +449,12 @@ export class Session {
       if (workspace!==t.workspace) throw new Error('Workspace changed. Review the folder and try again.')
       if (control.stopRequested) return
 
+      const supported=(status.agent as {reviewable?:string[]}|undefined)?.reviewable ?? []
+      const allow_edits=!readOnly && workspace.allow_edits === true && supported.includes('edit_file')
+      const allow_checks=!readOnly && workspace.allow_checks === true && supported.includes('run_check')
       const response=await fetch(path(t.id)+'/agent/grants',{
         method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({path:workspace.path,expected_model_path:status.model_path,model_instance_id:instance}),
+        body:JSON.stringify({path:workspace.path,expected_model_path:status.model_path,model_instance_id:instance,...(allow_edits || allow_checks ? {allow_edits,allow_checks} : {})}),
         signal:control.abort.signal
       })
       if (!response.ok) {
@@ -421,14 +465,14 @@ export class Session {
       if (workspace!==t.workspace) throw new Error('Workspace changed. Review the folder and try again.')
       if (control.stopRequested) return
       submitted=true
-      await agentGenerate(t.id,{request_id:item.request_id,task,expected_model_path:status.model_path,model_instance_id:instance,grant},control.abort.signal,event=>{
+      await agentGenerate(t.id,{request_id:item.request_id,task,expected_model_path:status.model_path,model_instance_id:instance,grant,...resume},control.abort.signal,event=>{
         if (event.type==='start') {
           control.run=event.run_id
           control.token=event.control_token
-          t.activity.start(t.id,false,event.message_id,workspace.path)
+          t.activity.start(t.id,allow_edits || allow_checks,event.message_id,workspace.path,{run:event.run_id,token:event.control_token,active:()=>!control.stopRequested && this.agentControl===control})
           t.messages.push({id:item.request_id,type:'user',content:task,status:'complete',request_id:item.request_id,mode:'agent',run_id:event.run_id})
           t.messages.push({id:event.message_id,type:'assistant',content:'',status:'streaming',request_id:item.request_id,mode:'agent',run_id:event.run_id})
-          if (t.revision===revision) { t.clearDraft(); clearedRevision=t.revision }
+          if (t.revision===revision && (!resume || t.draft.trim()===task)) { t.clearDraft(); clearedRevision=t.revision }
           this.starting=false
           this.stateText='Agent started'
           this.onUpdate(t,true)
@@ -437,6 +481,7 @@ export class Session {
           this.stateText=`${event.phase} · Step ${event.step} of ${event.max_steps}`
         } else if (event.type==='tool_activity') {
           t.activity.event(event)
+          if (event.status==='approval' && t.activity.pending) this.onApproval(t)
         } else if (event.type==='done') {
           outcome='complete'
           const message=t.messages.find(m=>m.run_id===event.run_id && m.type==='assistant')
@@ -444,11 +489,16 @@ export class Session {
         } else if (event.type==='stopped' || event.type==='error') {
           outcome=event.type==='error'?'error':'interrupted'
           const message=t.messages.find(m=>m.run_id===event.run_id && m.type==='assistant')
-          if (message) { message.status=outcome; if (event.type==='error') message.error=event.message }
+          if (message) {
+            message.status=outcome
+            message.tool_activity=t.activity.items.filter(i=>i.run===message.id).map(({run,...activity})=>activity)
+            if (event.type==='error') message.error=event.message
+            else message.interruption_reason='stopped'
+          }
           if (event.type==='error') failure=event.message
         }
         this.onUpdate(t)
-      })
+      },{allow_edits,allow_checks})
     } catch(e) {
       if (!control.stopRequested) failure=problem(e)
       if (submitted) {
@@ -472,10 +522,12 @@ export class Session {
           if (failure && saved.status==='complete') t.notice='Recovered the saved Agent answer after the connection dropped.'
           failure=''
           outcome=saved.status
+          if (saved.status==='error') failedActivity=saved.tool_activity
         }
       }
       if (failure) t.error=failure
-      if (outcome==='error' && clearedRevision!==undefined && t.revision===clearedRevision && !t.draft) t.edit(task)
+      const unchanged=clearedRevision!==undefined && t.revision===clearedRevision && !t.draft
+      if (restoreAgentDraft(failedActivity, unchanged, !!resume)) t.edit(task)
       await this.models.refresh().catch(()=>null)
       this.agentControl=undefined
       this.current=null

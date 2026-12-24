@@ -1,7 +1,15 @@
 import type { Pending } from './local.svelte'
 
-export type Workspace = { path:string; allow_changes:boolean }
+export type Workspace = { path:string; allow_changes:boolean; allow_edits?:boolean; allow_checks?:boolean }
 export type AccessCheck = { workspace:Workspace; message:string; retry:boolean; planning:boolean }
+
+// A hint for direct file commands only. This never changes a workspace grant.
+export function asksForFileEdit(task:string) {
+  const request = task.trim().split('\n',1)[0]
+  if (/\b(?:summary|plan|list|overview|explanation|review) (?:of|for|about|to)\b/i.test(request)) return false
+  return /^(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:create|make|write|add|edit|update|modify|patch|replace|change)\b/i.test(request)
+    && /(?:\bfiles?\b|[\w-]+\.[a-z][a-z0-9]{0,11}\b)/i.test(request)
+}
 
 // A queue item stores its ceiling only. It carries neither a path nor authorization.
 export function scope(workspace:Workspace|null, planning:boolean): Pending['scope'] {

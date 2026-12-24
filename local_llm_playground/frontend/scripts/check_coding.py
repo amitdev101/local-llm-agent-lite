@@ -140,8 +140,14 @@ def check_planning(page, backend, folder, capture):
         button(page, "Edit queued prompt").click()
         dialog.get_by_role("textbox", name="Queued prompt").fill("Revised plan")
         button(dialog, "Save changes").click()
-        assert not page.evaluate("""path => [localStorage,sessionStorage].some(store =>
-            Object.values(store).some(v => v.includes(JSON.stringify(path).slice(1,-1))))""", str(folder))
+        # Only the workspace picker remembers a path. Queued tasks must never inherit it.
+        assert page.evaluate("""path => {
+            const key = 'playground.frontend2.live.v1.recentWorkspaces'
+            const needle = JSON.stringify(path).slice(1,-1)
+            return localStorage.getItem(key) === JSON.stringify([path]) &&
+                [localStorage,sessionStorage].every(store => Object.entries(store).every(([k,v]) =>
+                    (store === localStorage && k === key) || !v.includes(needle)))
+        }""", str(folder))
     finally:
         fake.release.set()
     with page.expect_response("**/generate") as queued:

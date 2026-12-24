@@ -17,6 +17,9 @@ data/*.lance/
 # Per-workspace Local Agent settings
 **/.llmAgentLite/
 
+# Default project for the playground workspace picker
+/workspaceLLM/
+
 # Rotating application logs
 logs/*.log
 logs/*.log.*
@@ -239,6 +242,8 @@ __marimo__/
 .streamlit/secrets.toml
 .playwright-browsers/*
 plans/*
+local_llm_playground/logs/*
+single_model_agent/single_model_agent_data/logs/*
 
 # Playground private state and unfinished model downloads
 /local_llm_playground/data/

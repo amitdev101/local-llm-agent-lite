@@ -26,7 +26,7 @@
     edit_file: 'Edit file', run_check: 'Run check', web_search: 'Web search'
   }
   const statuses: Record<string, string> = {
-    OK: 'Completed', running: 'Running', CANCELLED: 'Cancelled', DENIED: 'Declined',
+    OK: 'Completed', running: 'Running', CANCELLED: 'Cancelled', DENIED: 'Declined', DECLINED: 'Declined',
     REJECTED: 'Rejected', FAILED: 'Failed', UNAVAILABLE: 'Unavailable', CONFLICT: 'Conflict',
     TIMED_OUT: 'Timed out', UNDONE: 'Undone', STALE: 'Review closed', UNKNOWN: 'Awaiting result',
     SUBMITTING: 'Sending decision…', APPROVED: 'Approved · waiting for result', DECLINING: 'Decline sent'
@@ -126,7 +126,7 @@
         {/if}
       {/each}
     </details>
-    {#if item.undo && !busy}
+    {#if item.undo && !busy && !activity.isAgent}
       {#if undoTarget === item}
         <div class="confirm">
           <p>Undo the edit to <strong>{item.target}</strong>? This restores the previous contents or removes a newly created file.</p>
@@ -155,7 +155,20 @@
       <h3>{#if action.name === 'edit_file'}<FileCode2 size={18}/> Proposed edit{:else}<Terminal size={18}/> Proposed check{/if}</h3>
       {#if activity.folder}<p class="folder">{activity.folder}</p>{/if}
       <strong class="target">{action.target}</strong>
-      {#if lines.length}
+      {#if activity.isAgent}
+        {#if action.name === 'run_check'}<p class="risk">Project checks run code on your host and may have effects outside this workspace.</p>{/if}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling for complete preview) -->
+        <div class="review-preview" tabindex="0" role="region" aria-label="Complete action preview">
+          {#if action.name === 'edit_file'}
+            {#each lines as line}
+              <div class:add={line.number !== null && line.kind === 'added'}
+                   class:remove={line.number !== null && line.kind === 'original'}>{line.text}</div>
+            {/each}
+          {:else}
+            <div>{action.output}</div>
+          {/if}
+        </div>
+      {:else if lines.length}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling for long lines) -->
         <div class="diff" tabindex="0" role="region" aria-label={'Proposed diff for ' + action.target}>
           <div class="source">
@@ -178,7 +191,7 @@
         <pre>{action.output}</pre>
       {/if}
     {/if}
-    {#if selected && selected.chat === chatId}
+    {#if !activity.isAgent && selected && selected.chat === chatId}
       <form onsubmit={e => { e.preventDefault(); void finishNote(true) }}>
         <label>Note on {selected.file} · {selected.line.kind} line {selected.line.number}
           <textarea aria-label="Line note" rows="3" bind:this={editor} bind:value={comment}
@@ -222,10 +235,11 @@
           {@const action = pending}
           <p>Only this {action.name === 'edit_file' ? 'edit' : 'check'} will be approved. Requests expire after two minutes.</p>
           <div class="buttons">
-            <button onclick={e => e.detail < 2 && decide(action, false)}>Decline</button>
-            <button onclick={e => e.detail < 2 && decide(action, false, true)}><PencilLine size={15}/> Decline and revise</button>
-            <button class="primary" onclick={e => e.detail < 2 && decide(action, true)}><Check size={16}/> Approve once</button>
+            <button onclick={e => (!activity.isAgent || e.detail > 0) && e.detail < 2 && decide(action, false)} onkeydown={e => {if (activity.isAgent && e.key === ' ' && !e.repeat) {e.preventDefault(); void decide(action, false)}}}>Decline</button>
+            {#if !activity.isAgent}<button onclick={e => e.detail < 2 && decide(action, false, true)}><PencilLine size={15}/> Decline and revise</button>{/if}
+            <button class="primary" onclick={e => (!activity.isAgent || e.detail > 0) && e.detail < 2 && decide(action, true)} onkeydown={e => {if (activity.isAgent && e.key === ' ' && !e.repeat) {e.preventDefault(); void decide(action, true)}}}><Check size={16}/> Approve once</button>
           </div>
+          {#if activity.isAgent}<p class="hint">Use Space to choose a focused button.</p>{/if}
         {/key}
       {/if}
     </footer>
@@ -263,6 +277,9 @@
   .target { display: block; font-size: 15px; margin: 0 0 12px }
   .folder { margin-bottom:4px; font-size:13px; overflow-wrap:anywhere }
   pre { font-size: 13px; margin: 6px 0 10px; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere }
+  .review-preview { margin: 10px 0; padding: 8px 0; max-width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); font: 13px/1.55 var(--mono, monospace) }
+  .review-preview > div { padding: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext }
+  .risk { color: var(--text); margin: 8px 0 }
   .hint { margin-top: 10px }
   button { justify-content: center; min-height: 36px; font-weight: 560; border-radius: 9px }
   button:hover:enabled { background: var(--hover) }

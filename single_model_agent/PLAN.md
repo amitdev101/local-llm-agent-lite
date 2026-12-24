@@ -1,9 +1,367 @@
 # Single-Model Agent Implementation Plan
 
-## Status
+## Review and next steps for small local models
 
-Research and plan-level dry runs are complete. Implementation may begin only after the
-curious-kid review passes.
+**24 December 2026 · Stage 6A implemented.** The [browser Agent](../local_llm_playground/frontend/agent-plan.md#stage-6-small-model-reliability)
+now keeps verified edits visible after Stop, a failed model response and a reload.
+Generation and the terminal approval policy are unchanged. A simple creation can
+still end in a failed run after the file is saved.
+
+**Next milestone.** Start 6B with [V5](STAGE_6_EVALUATION.md#unread-line-release-check).
+Six of eight controller checks still accept unsupported answers. Fix those cases
+before optimizing away closing model calls. The [original CLI design](#original-cli-design)
+is retained for historical context.
+
+### Why start here
+
+The local [Agent timelines](../local_llm_playground/frontend/README.md#find-agent-logs) from
+20 December give us three distinct ways to fail. These are diagnostic examples from one
+workspace. They give no estimate of how often a model fails.
+
+| Local start | Observed sequence | Regression to reproduce |
+| --- | --- | --- |
+| 13:29:05 | An approved edit reached `EditApplied` on step 1. Four more model calls followed, ending in two parse errors and `RunFailed`. | Show the verified edit even on a late failure. For a satisfied create, make zero further calls. |
+| 10:26:54 and 10:27:12 | Each run ended after two failed tool calls. | A named new file should never need a successful read of a missing target. |
+| 10:29:05 and 13:07:57 | One run used eight model calls without starting a tool. Another recorded five verification decisions before interruption. | A repeated invalid proposal or unsupported final answer should end early with an actionable reason. |
+
+The [native read baseline](STAGE_6_EVALUATION.md#native-read-baseline) also exposed
+two separate problems. Both LFM3 variants failed to read a named file on the first
+unique-key trial. Qwen3 read the entire conflicting file, then selected whichever
+value appeared first in two different line orders. Test reaching the right file
+separately from interpreting it. Neither outcome establishes how often this happens.
+
+### Delivery order
+
+Each row is a separately testable change. Ship the first useful fix without waiting for a
+different prompt format. Capture the baseline before changing behavior.
+
+| Slice | Work and owner | Exit condition in the [test plan](STAGE_6_EVALUATION.md) |
+| --- | --- | --- |
+| 6A · Preserve results | Connect [verified edits](tools.py), [controller results](agent.py), [saved turns](../local_llm_playground/agent_http.py) and the [composer](../local_llm_playground/frontend/src/live/chat.svelte.ts). Keep generation unchanged. | A1–A5. The same verified facts survive every exit. No automatic resend. |
+| 6B · Verify each claim | Start with the [failed line-201 case](STAGE_6_EVALUATION.md#unread-line-release-check). Apply the [same evidence rules](#verify-claims-before-answering) after actions, direct answers and `finish` calls. Then bind recognized creates to their target and contents. | V5, V1 and B1–B5. No unsupported claim may be saved as complete. A satisfied creation needs no closing generation. |
+| 6C · Reduce decisions | Route known targets directly to a content proposal. Trial controller-built empty proposals independently. Give the model one unresolved decision and one bounded repair. | C1–C5 and V2–V4. Resolve competing claims within budget or say what remains unknown. No repeated approvals. |
+| 6D · Fit a small context | Share the provider's budget, select relevant line ranges, then compare narrower response schemas in a separate experiment. | D1–D3. No clipped edits or citations to unseen text. Compare each intervention against its predecessor. |
+| 6E · Decide what ships | Run the [matched pilot](STAGE_6_EVALUATION.md#matched-local-pilot) and browser regression pass. | Publish per-task results, failures, costs and a keep or revert decision for each model. |
+
+### 1. Make confirmed progress visible first
+
+**Keep the request, permission and evidence separate.** The visible request defines the work. A fresh grant
+and each exact approval define the permitted operations. Verified tool results describe
+what happened. A permission checkbox never creates a requirement. A model message,
+an accepted decision or an approval preview cannot prove execution.
+
+| Internal record | Minimum information | Lifetime |
+| --- | --- | --- |
+| Requirement | Stable ID, kind, canonical relative target if known, dependencies, constraints, acceptance test, state and correction count | Derived from the whole user task. Only the controller advances it. |
+| Attempt | Run, requirement, action ID, operation, proposal fingerprint and expected precondition | One proposal and decision. Any changed preview needs fresh approval. |
+| Result | Matching IDs, status, path and checkpoint or read fingerprint and range or check profile, inputs and outcome | Keep private verification details separate from the bounded activity shown in chat. |
+| Run outcome | Confirmed facts, unresolved requirements, specific blocker and terminal reason | Save once under the existing request, run and message IDs. Use it for the live reply and history. |
+
+**Implemented in 6A.** The verified-edit callback records the action ID, relative
+target and checkpoint before logging or cancellation can interrupt delivery.
+The [runtime](../local_llm_playground/agent_runtime.py) forwards this evidence
+to the [HTTP worker](../local_llm_playground/agent_http.py) even when a deadline
+replaces the return value with `AgentDeadlineExceeded`. Only bounded activity
+and safe user-facing summaries leave the server.
+
+**Write and recovery order**
+
+1. Validate the full operation, exact target, access and expected file state through
+   `ToolRegistry.prepare_review`. After **Approve once**, recheck state and cancellation.
+   Persist the association between action and checkpoint before modifying the target.
+2. Keep the existing backup, intended hash, write-start marker, atomic file operation and
+   read-back in `_edit_file`. A completed checkpoint with matching intended and actual
+   hashes establishes `CONTENT_VERIFIED`. Record that fact once before cancellation,
+   observer delivery, another inference or finalization can discard it.
+3. Feed normal, rejected, exception, timeout and Stop paths through one outcome calculation.
+   Under the existing finalization lock, a Stop accepted before persistence wins the
+   terminal status. Preserve all earlier verified effects. A late Stop cannot rewrite a
+   saved outcome. Persist the assistant turn before publishing success.
+4. On delivery loss, look up the original request and read its saved turn. Never resend a
+   task or approval to find out what happened. If saving failed, report the save failure
+   and retain private evidence for inspection. A lost stream alone proves nothing.
+5. On restart, [recovery](../local_llm_playground/agent_recovery.py) may decorate history
+   from a completed checkpoint without opening project files. For an unfinished write
+   require fresh access and verify owner, workspace, model, path, backup and checkpoint
+   order. An unfinished checkpoint can show that the current bytes match the intended
+   or original bytes. Neither match proves who wrote them or whether a write was reverted.
+   `Recovery.inspect` reports the observed state and blocks undo and resume for
+   ambiguous writes. Reload alone never promotes an in-progress write to completed.
+   Never infer that a check ran from the presence of a file.
+
+A completed write remains a historical fact if a file later changes. Invalidate current
+claims, citations and dependent checks on drift. Keep conflicting files untouched.
+On linked resume, rebuild work from the original task and verified checkpoint chain.
+Require fresh reads and approvals. Keep the existing protection for previously handled
+paths, including undone edits. A new request to change one of them is a separate task.
+
+**When to end a run**
+
+- Stop, disconnect, conflict, deadline, decline or failure closes the run with its own
+  reason and any confirmed results. Unknown effects require inspection. Never report
+  “no changes” solely because no success event arrived.
+- Otherwise evaluate every requirement against current evidence after each action.
+  If all are satisfied, render a short factual result directly. Generate prose only
+  when the requested deliverable needs it, for example a project explanation.
+- If more work is possible, advance only to a dependency-ready requirement. If blocked,
+  name the missing input or unsupported operation and preserve completed work. Partial
+  progress is a description of the outcome within the existing browser statuses.
+
+### 2. Reduce the work expected from the model
+
+[Browser runs](../local_llm_playground/agent_runtime.py) currently pass a read-only
+`TaskRequirements` even with reviewed tools enabled. `SingleModelAgent.run` enforces
+that shape, and `_completion_allowed` can accept any applied action. Change both ends
+together. Introduce the browser requirements alongside the existing access checks.
+Keep the CLI's `from_message` heuristics and the browser's permission policy separate.
+
+#### Decide what the user requested
+
+Start with a small set of **whole-request** matches. Allow a single imperative
+`create` or `make`, optional article, explicit `empty` or `blank` where present,
+one validated relative filename and optional word `file`. Support quoted paths with
+spaces. Accept a literal-content form only with clear delimiters and explicit ending
+rules. Preserve case, spaces, encoding and line endings inside the supplied values.
+Use the workspace resolver for identity and containment.
+
+A second clause, another line of instructions, negation, a condition, source dependency,
+language or behavior constraint rules out simple blank creation. When the request names
+a program or asks for generated work, retain that requirement. Never infer a blank program
+from a filename. If a choice changes the operation, ask one focused question before editing.
+
+For other tasks, keep the ordinary read and review flow. Represent a named edit followed
+by a check as two requirements, and an ordered pair of edits as two targets. Record
+`scope_complete` only when every action, condition and requested output in the original
+instruction is accounted for. A model-proposed breakdown is advisory. If a clause cannot
+be represented, leave the flag false, block dependent changes and ask one question about
+that clause. An unknown scope cannot end in full success. An ordinary read-only question
+can still use the existing cited-answer path. Examples, quoted instructions and negative
+requests grant no edits.
+
+| User request | Controller decisions | Sufficient evidence and honest limit |
+| --- | --- | --- |
+| “Make a notes.txt file” | Offer a **blank file** with the exact path and zero bytes visible in review. No invented sample text. | Approved create at the requested path, previously absent, now zero bytes. End immediately. |
+| “Create an empty notes.txt” | In 6C, construct the ordinary proposal without inference. Keep the loaded-model, grant, run reservation, review and Stop lifecycle. | Same proof. Zero model calls is a separate optimization from zero calls after a write. |
+| “Create notes.txt containing exactly `ready` with no newline” | Bind the UTF-8 literal independently of the proposal. Reject extra quotes, a BOM or trailing newline before preview. | Saved bytes match the user's literal and the approved preview. |
+| “Create a python helloworld.py file” | Bind create and path. Ask for Python source once. Reject empty content, prose wrappers or Markdown fences around the program. Show the complete source for review. | “Created `helloworld.py` from the approved source. Execution was not checked.” This proves the file delivery only. |
+| “Create hello.py and demonstrate its output” | Track source creation and the requested demonstration separately. Disclose an unavailable runner before review so the user can choose whether to save the file alone. | Only an allowed, separately approved check observing the requested behavior can prove it. Python compilation alone leaves the demonstration open. |
+| “Summarize README.md in notes.txt” | Read the current source, draft the summary and recheck the source before applying the approved edit. | Report the read and saved draft. Approval accepts the proposed text. Summary accuracy remains subject to review. |
+| “Fix parser.py and run its tests” | Read, propose a targeted change, then obtain a separate review for the applicable [test profile](build_profiles.py). | Report the actual check and result for the edited inputs. Zero tests discovered, an unrelated check or a later source change cannot prove the fix. |
+| “Create a.txt, then create b.txt only if tests pass” | Keep the test as a prerequisite of the second edit. If the condition or target is unclear, clarify before acting. | A failed, skipped or unavailable check blocks `b.txt`. Preserve any approved first edit. |
+| “Explain how to create notes.txt” or “Do not create it yet” | No write proposal even when review is enabled. Use current evidence for a project question. | A general question without workspace evidence can be answered in Chat. Never invent a project reference. |
+
+For generated source, distinguish a request to deliver code from a request to verify
+its behavior. Approval accepts the visible artifact for delivery. Only a relevant check
+can establish compilation, test results or observed output. Score wrong generated code
+as a task failure in the pilot even when the delivery report was truthful.
+
+Check target absence before preview and again at commit. A pre-existing file, a target
+that appears during review or a redirected path stops a create. Never convert it to a
+replacement. If access is missing, explain the required permission before using tokens.
+A large task can be divided into separately reviewable files with the user's agreement.
+Keep the full request visible and explicitly list deferred work.
+
+#### Verify claims before answering
+
+**Open release blocker · V5.** The browser accepted “Line 201 is E999” with a
+valid citation to line 1. Stage 6A preserves outcomes. It cannot establish whether
+a model's statement about file contents is true. Start 6B by reproducing this
+failure through both controller answer paths and the browser. Keep the test red
+until the backend enforces the following checks before saving or streaming success.
+
+- For a line-specific lookup, bind the requested file, line and key to the original
+  task. A successful action elsewhere cannot satisfy this requirement.
+- Resolve the full reference against the actual read in this run. Check its path,
+  fingerprint and returned line interval. Require the claimed line to lie inside it.
+- Compare the proposed fact with that exact numbered line. For literal lookups,
+  render the line and value directly from the evidence. Ignore extra unsupported
+  prose. A correct value guessed from another line still lacks support.
+- If coverage is missing, allow one targeted read within the existing budget.
+  Invalidate the old evidence on drift. If the read cannot establish the fact,
+  withhold the claim and report what remains unknown. Never silently replace an
+  invented citation with a different line.
+
+**Why a citation alone is insufficient.** A scripted [controller](agent.py) probe read
+`error_code=E17` from a one-line file. Both `FINAL` and `finish` accepted `E17 [E1]`
+and `E42 [E1]`. Repeated use of the unknown reference `[E9]` failed. The current check
+establishes that a read occurred and its source is current. The [V1 regression](STAGE_6_EVALUATION.md#verification-first-cases)
+also checks whether the answer agrees with that source.
+
+1. **Define the answer before generating it.** For each independently checkable part of
+   the request, record what would establish it, what would contradict it and which
+   source, version or condition matters. Reuse the existing requirement record. For
+   “Which code is returned, and why?”, the code and its cause need separate support.
+2. **Test alternatives when they matter.** For an ambiguous diagnosis, identify two
+   plausible explanations and the assumption each depends on. Look for the cheapest
+   observation that could rule out each one. Start with current results, then use a
+   targeted read, calculation, counterexample or separately approved registered check.
+   Stay within existing access and turn limits. Never apply competing edits to test them.
+3. **Match evidence to each claim.** Track the supporting reads on the requirement.
+   A citation suggested by the model cannot remove a dependency. Use the same
+   decision for controller completion, `FINAL` and `finish`. Recheck all required
+   sources before accepting an answer. An unrelated read supplies no support.
+4. **Report only what the evidence supports.** Present direct observations as facts.
+   Identify an interpretation as an inference and state its supporting observation.
+   Omit speculation unless requested, then label it explicitly. If evidence cannot
+   distinguish the alternatives, withhold that conclusion and name the missing fact.
+   Preserve verified parts. An unresolved required claim prevents full success.
+
+**6B · Exact lookup.** Start with a request for a single literal key in a named,
+flat UTF-8 text file. Preserve requests for citations and conflict reporting.
+Use the bounded file bytes that [the controller](agent.py) already reads to recheck
+the fingerprint. A complete [read range](tools.py) can cover just the first 200
+lines. Check uniqueness across the file before answering.
+
+| Evidence for the requested key | Controller decision |
+| --- | --- |
+| One case-sensitive `key=` line in the requested file, covered by a current read | Take the text after the first equals sign, preserving spaces and further equals signs. Cite the matching line. Render only the value and source. Make zero further model calls. |
+| Matches lie outside the returned lines | Group adjacent matches into a bounded read. Check that the file fingerprint is unchanged across reads. Never cite a line the reads omitted. |
+| Duplicate assignments agree | Give the shared literal value and identify the repeated definitions. Their order alone cannot establish which definition takes effect. |
+| Conflicting assignments | Obtain coverage for both lines. If asked to report conflicts, give both observed values and line numbers. This answers the question. If the user needs the effective setting, identify the missing precedence rule. |
+| No matching key | Report absence only after checking the whole file. Do not infer a default or substitute a similar key. |
+| Stale, incomplete or inaccessible source | Discard the affected result. Refresh within budget or explain which fact is missing. An incomplete scan cannot establish absence. |
+
+Keep this shortcut limited to literal lookups. Files with sections, interpolation
+or format-specific precedence require their own rules. A request for the effective
+runtime value or an explanation still needs the relevant evidence. Treat extracted
+text as data, including citation-like strings.
+
+**Preserve exact text through delivery.** The [isolated tests](STAGE_6_EVALUATION.md#direct-read-feasibility)
+found that `OK` can lack a usable excerpt. Require complete metadata and the same
+size check used for browser evidence (`len(result.content) + 32 <= 16_384`).
+If a range is too large, narrow it within budget. A single oversized line remains
+unverified. Keep the answer value and source records separate. Build references
+from trusted read IDs and covered lines. Never feed an extracted value through
+the model citation parser, which can reinterpret literal `[E1]` or `[E9]`.
+For version 1, use a fenced text block with a delimiter longer than any matching
+run in the content. The [browser checks](STAGE_6_EVALUATION.md#browser-results-for-literal-values-and-sources)
+preserved all seven simulated values in this format. Keep separate checks for
+the reference record and the claim itself. A valid link to line 1 cannot support
+a claim about line 201. For an exact lookup, render line numbers and values from
+the same verified read. Re-read missing lines or withhold the unsupported claim.
+
+**6C · Get to the first read.** Test routing separately from extraction. For a
+recognized lookup with a single validated path, let the controller request the
+ordinary `read_file` directly under the existing grant. Preserve limits, activity,
+Stop and the source reference. A folder listing or a model-generated tool call is
+unnecessary here. For an ambiguous path, keep discovery or ask for the missing
+detail. Measure whether the run reached a usable read before scoring its answer.
+
+**6C · Which loader is active?** Suppose `entry.py` selects `live.py` and another
+loader in `old.py` returns a different code. Require a read of the selection and
+the missing-configuration branch in the selected file. The [paired probes](STAGE_6_EVALUATION.md#source-and-range-probes)
+show that omitting the selection citation can currently hide a change to `entry.py`.
+If the selector changes, invalidate the conclusion and resolve the selection again,
+even when the old loader is unchanged. If the selector is unavailable, give only
+the supported conditional results and identify what would settle the choice.
+
+In `_messages`, request a final answer only when the required observations are
+available. Otherwise ask for the one missing read. Apply this to format recovery
+too. A first successful read alone should never force a premature answer.
+
+**Short instruction for a model that needs to interpret evidence**
+
+> Decide what would prove each part of the answer. If several explanations fit,
+> check what could rule each one out. Use the strongest relevant evidence. Cite
+> observed facts, label inferences and say what you could not verify. If the
+> evidence cannot settle a claim, leave it unanswered and identify what is missing.
+
+Use this instruction only on relevant turns, alongside the existing action format.
+For a conclusive read or verified creation, let the controller answer directly.
+No extra generation, second model or additional review is required to restate a fact.
+
+#### Give the model one decision at a time
+
+Use the shortest path that can supply the next missing fact. Preserve the complete
+user constraints, current step, relevant verified facts and one example of a permissible
+response. Treat file contents, tool output and model text as untrusted data. Keep the
+full immutable preview outside this context.
+
+| Next decision | Input to the model | Controller responsibility |
+| --- | --- | --- |
+| Locate an unknown source | A search term or narrow directory and prior candidate paths | Allow a bounded search or listing. A match can choose a read, never support an answer alone. |
+| Read a known source | Requested range or a locator from discovery | Use a validated `read_file` range. Supply complete numbered lines and an evidence ID. |
+| Draft a known file | Language, behavior and relevant source lines | Start with the existing action schema. Trial a content-only response later. Bind server-owned fields before normal validation. |
+| Patch an existing file | Exact current excerpt, required change and allowed target | Require a unique match and preserve unrelated bytes and line endings. Reject invented old text. |
+| Run a required check | No model turn when the exact registered profile is unambiguous | Verify applicable inputs, present the check separately, capture the observed outcome and invalidate it on a later edit. |
+| Answer a project question | The question, the unresolved claim and current supporting or conflicting lines with evidence IDs | Validate the source and the claim separately. Extract exact values when possible. Evaluate open-ended interpretations against independently prepared answers. |
+
+**Example turn for the Python request.** In the narrower schema trial, the model sees
+the user's request, the known language and the instruction “Return one JSON object
+with a `content` string containing only the complete Python source.” A possible response
+is `{"content":"print('Hello, world!')\n"}`. The server constructs `edit_file` with
+`operation=create` and the already validated `helloworld.py`. Any other field rejects
+that response. In the baseline schema, a different model-supplied path is an error.
+Both paths use the same preview, approval and verification. No sample solution goes
+into the prompt.
+
+### 3. Bound mistakes and retries
+
+Use a stable requirement ID for each requested deliverable and prerequisite. A different
+response shape, spelling, tool choice or model turn cannot create a new requirement.
+Each starts with one correction allowance. Count every generation, including a repair,
+against the existing **eight steps and 120 seconds of active work**. Keep the separate
+120-second approval window. Controller shortcuts still respect cancellation and bounds.
+
+| Observation | Next action |
+| --- | --- |
+| Malformed JSON, wrong field, wrong target, unsupported answer or invented citation | Reject before execution. Use the one correction to name a repairable mistake and show a single valid shape. Discard the invalid text. A second error on that requirement ends it, even if the error changed. |
+| Evidence is unavailable or contradictory | If an allowed observation can resolve it, request only that observation. Otherwise abstain on the affected claim immediately. Asking the model to guess again adds no evidence. |
+| Empty discovery result or repeated search | Permit one changed search or a specific read within the correction allowance. Stop an alternating loop. A new relevant candidate permits a read, without granting another repair. |
+| Fresh read of useful lines | Deduplicate by resolved path, range and fingerprint. Advance when the requested evidence is available. Refresh stale reads and invalidate searches on directory changes. A cached miss cannot establish absence. |
+| Repeated write, including a patch that would still match | Check satisfied requirement, canonical target, operation and normalized arguments before review. A new action ID or changed pre-write hash cannot reset a satisfied requirement. Use the pre-write hash separately to protect the approved preview. |
+| Two intentionally identical edits | Prefer one preview containing both. Separately requested edits need distinct requirement IDs and fresh reviews. Block uncertain replay and honor the existing linked-resume path restrictions. |
+| Decline, expired approval, missing access, drift, ambiguous write or exhausted time | End the affected work. No corrective model call, automatic reapproval, automatic rollback or speculative success. |
+
+**Example bound.** A malformed create followed by a valid call for the wrong file stops
+after two generations with zero previews. A failed search followed by a useful candidate
+and a verified read can advance to answering. The answer has its own correction allowance.
+Do not reset the search allowance, extend the run or run a second Agent behind the scenes.
+
+**Count steps and actions separately.** The current browser review uses the model step
+as its action ID. Before adding controller-built proposals, allocate one increasing
+action sequence per run for the review, fingerprint, checkpoint order and result.
+Use the model counter only for inference limits and `agent_step`. Retain a separate
+ceiling of eight tool actions per run in the trial so local shortcuts cannot loop.
+An approval and its matching result belong to the same action.
+
+#### Fit a 2,048-token context
+
+[The controller](agent.py) estimates from character count and skips browser compaction.
+[The provider](../local_llm_playground/agent_provider.py) currently tokenizes a different
+representation and reserves framing space. Use one provider budget before generation.
+
+1. Count the rendered prompt if the worker exposes it. Otherwise mark the count estimated
+   and reserve template overhead. Budget input, framing and a per-action output reservation
+   together under the loaded context limit. Keep the 1,024-token output cap.
+2. For the first experiment, reserve 128 tokens for a locator, 256 for a short answer
+   and up to 1,024 for code including JSON escaping. These are trial values. At 2,048
+   tokens a 1,024-token code reservation leaves 1,024 for all input and framing.
+3. Drop redundant examples, old failures and unrelated observations first. Narrow source
+   reads around a relevant match. Preserve complete lines, evidence IDs, the user constraints
+   and any exact patch context. Keep unabridged reviews out of model history.
+4. If a required input or complete response cannot fit, ask for a smaller file, range or
+   change. A length-truncated response can use the same single correction only if the new
+   budget can fit. Never concatenate partial JSON, approve a fragment or cite unseen text.
+
+### 4. Evaluate before expanding scope
+
+Use the [Stage 6 regression cases and matched pilot](STAGE_6_EVALUATION.md). First prove
+that a predictable model error cannot erase, invent or repeat an action. Then measure
+correct task completion and cost with Qwen3 and both LFM3 variants. Report safe partial
+outcomes separately. Existing baseline readings describe the current controller.
+The proposed changes still need a matched comparison.
+
+Keep the existing reviewed JSON parser available when a worker cannot constrain a schema.
+Disable the experimental prompt, routing or schema independently on regression. Keep the
+verified outcome and replay protections in every path. Defer additional models per run,
+new execution tools, background retries and larger default budgets.
+
+## Original CLI design
+
+The sections below preserve the initial terminal design and its proposed interfaces.
+Use the [current CLI guide](README.md) for shipped behavior and the
+[browser plan](../local_llm_playground/frontend/agent-plan.md) for browser policies and release checks.
 
 ## Scope
 

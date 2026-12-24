@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import shutil
 import shlex
 import subprocess
@@ -12,17 +13,17 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from typing import Any, Callable
 
 try:
     from .build_profiles import BuildProfileConfig, BuildProfileRegistry, CheckPlan
     from .protocol import ToolCall
-    from .storage import DataPaths, EventStore, utc_now
+    from .storage import DataPaths, EventStore, utc_now, workspace_identity
 except ImportError:  # Direct execution through main.py.
     from build_profiles import BuildProfileConfig, BuildProfileRegistry, CheckPlan
     from protocol import ToolCall
-    from storage import DataPaths, EventStore, utc_now
+    from storage import DataPaths, EventStore, utc_now, workspace_identity
 
 
 TEXT_EXTENSIONS = {
@@ -88,6 +89,12 @@ class ToolResult:
     checkpoint_id: str | None = None
     verification: str = "NOT_RUN"
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PreparedReview:
+    preview: str
+    content: bytes | None = None
 
 
 def sha256_bytes(value: bytes) -> str:
@@ -198,12 +205,14 @@ class ToolRegistry:
         build_config: BuildProfileConfig | None = None,
         *,
         check_output: Callable[[str], None] | None = None,
+        on_verified_edit: Callable[[str, str, str], None] | None = None,
     ) -> None:
         self.workspace = workspace
         self.paths = data_paths
         self.store = store
         self.build_config = build_config or BuildProfileConfig()
         self.check_output = check_output
+        self.on_verified_edit = on_verified_edit
 
     def build_registry(self) -> BuildProfileRegistry:
         return BuildProfileRegistry(
@@ -312,7 +321,8 @@ class ToolRegistry:
         if call.name == "edit_file":
             path = self.workspace.resolve(str(call.arguments["path"]), file_required=True, allow_missing=True)
             current = sha256_file(path) if path.exists() else None
-            return {"path": self.workspace.relative(path), "before_hash": current}
+            return {"path": self.workspace.relative(path), "before_hash": current,
+                    "permissions": path.stat().st_mode if path.exists() else None}
         if call.name == "run_check":
             manifest = self._source_manifest()
             encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -332,6 +342,74 @@ class ToolRegistry:
             }
         return {}
 
+    def review_preview(self, call: ToolCall, expected_state: dict[str, Any]) -> str:
+        return self.prepare_review(call, expected_state).preview
+
+    def prepare_review(self, call: ToolCall, expected_state: dict[str, Any]) -> PreparedReview:
+        """Render a complete review tied to the captured state, or fail closed."""
+        validation = self.validate(call)
+        if not validation.valid:
+            raise ValueError(validation.reason)
+        if call.name not in {"edit_file", "run_check"}:
+            raise ValueError("This action cannot be reviewed.")
+        if self.action_state(call) != expected_state:
+            raise ValueError("Action state changed before review.")
+        if call.name == "run_check":
+            plan = self.check_plan(str(call.arguments["kind"]))
+            if not plan:
+                raise ValueError("No registered check plan is available.")
+            if self.action_state(call) != expected_state:
+                raise ValueError("Check state changed during review.")
+            return PreparedReview(f"Profile: {plan.profile_id}\nCheck: {plan.kind}\nMode: {plan.mode}\n"
+                    f"Working directory: {plan.project_root}\n"
+                    f"Executable: {plan.argv[0] if plan.argv else '<internal Python compiler>'}\n"
+                    f"Arguments: {json.dumps(list(plan.argv[1:]), ensure_ascii=True)}\n"
+                    f"Risk: {self.risk(call)} (runs on the host)")
+        args = call.arguments
+        path = self.workspace.resolve(str(args["path"]), file_required=True, allow_missing=True)
+        exists = path.exists()
+        if exists and (not path.is_file() or path.stat().st_size > MAX_FILE_BYTES):
+            raise ValueError("Existing file is unavailable or too large.")
+        try:
+            before = path.read_bytes() if exists else b""
+            old = before.decode("utf-8")
+        except (OSError, UnicodeError) as error:
+            raise ValueError("Existing file is not readable UTF-8.") from error
+        operation = args["operation"]
+        if operation == "create":
+            if exists:
+                raise ValueError("Create requires a missing file.")
+            new = args["content"]
+        elif operation == "replace":
+            if not exists:
+                raise ValueError("Replace requires an existing file.")
+            new = args["content"]
+        else:
+            if not exists or not args["old_text"] or old.count(args["old_text"]) != 1:
+                raise ValueError("Patch requires exactly one matching occurrence.")
+            new = old.replace(args["old_text"], args["new_text"], 1)
+        after = new.encode("utf-8")
+        if (sha256_bytes(before) if exists else None) != expected_state["before_hash"]:
+            raise ValueError("The file changed while preparing the preview.")
+        if len(after) > MAX_FILE_BYTES or (exists and before == after):
+            raise ValueError("Edit is too large or makes no change.")
+        if self.action_state(call) != expected_state:
+            raise ValueError("Action state changed during review.")
+        # JSON strings preserve every line ending and missing final newline explicitly.
+        old_lines = [json.dumps(line, ensure_ascii=True) for line in old.splitlines(keepends=True)]
+        new_lines = [json.dumps(line, ensure_ascii=True) for line in new.splitlines(keepends=True)]
+        relative = self.workspace.relative(path)
+        diff = list(difflib.unified_diff(old_lines, new_lines, fromfile="a/" + relative if exists else "/dev/null", tofile="b/" + relative, lineterm="", n=max(len(old_lines), len(new_lines))))
+        def ending(data):
+            return "empty file" if not data else "final newline" if data.endswith((b"\n", b"\r")) else "no final newline"
+        before_note = ending(before) if exists else "new file"
+        preview = (f"Target: {relative}\nOperation: {operation}\n"
+                   f"Before: {before_note} · After: {ending(after)}\n"
+                   "Quoted lines show exact spaces and line endings.\n" + "\n".join(diff))
+        if len(preview.encode("utf-8")) > MAX_TOOL_OUTPUT:
+            raise ValueError("Complete edit preview exceeds the review limit.")
+        return PreparedReview(preview, after)
+
     def execute(
         self,
         call: ToolCall,
@@ -340,9 +418,14 @@ class ToolRegistry:
         dry_run: bool = False,
         expected_state: dict[str, Any] | None = None,
         step: int = 0,
+        prepared: PreparedReview | None = None,
     ) -> ToolResult:
         if cancel.is_set():
             return ToolResult("CANCELLED", "The action was cancelled.")
+        if prepared is not None and call.name == "edit_file":
+            if prepared.content is None or not expected_state:
+                return ToolResult("REJECTED", "No reviewed edit is available.")
+            return self._edit_file(call.arguments, cancel, run_id, dry_run, expected_state, step, prepared)
         handlers = {
             "list_files": self._list_files,
             "search": self._search,
@@ -501,7 +584,7 @@ class ToolRegistry:
             if path.stat().st_size > MAX_FILE_BYTES:
                 return "REJECTED: existing file is too large for a safe edit."
             try:
-                old = path.read_text(encoding="utf-8")
+                old = path.read_bytes().decode("utf-8")
             except (OSError, UnicodeError):
                 return "REJECTED: existing file is not readable UTF-8 text."
         if operation == "create":
@@ -537,8 +620,9 @@ class ToolRegistry:
         dry_run: bool,
         expected_state: dict[str, Any],
         step: int,
+        prepared: PreparedReview | None = None,
     ) -> ToolResult:
-        preview = self._edit_preview(args)
+        preview = prepared.preview if prepared else self._edit_preview(args)
         if preview.startswith("REJECTED:"):
             return ToolResult("REJECTED", preview.removeprefix("REJECTED: "))
         if dry_run:
@@ -546,6 +630,8 @@ class ToolRegistry:
 
         operation = str(args["operation"])
         path = self.workspace.resolve(str(args["path"]), file_required=True, allow_missing=True)
+        if expected_state.get("path") != self.workspace.relative(path):
+            return ToolResult("CONFLICT", "Edit target changed after preview/approval.")
         before = path.read_bytes() if path.exists() else b""
         current_hash = sha256_bytes(before) if path.exists() else None
         if current_hash != expected_state.get("before_hash"):
@@ -553,14 +639,17 @@ class ToolRegistry:
         if len(before) > MAX_FILE_BYTES:
             return ToolResult("REJECTED", "Existing file is too large for a safe edit.")
         old = before.decode("utf-8") if before else ""
-        if operation in {"create", "replace"}:
-            new = str(args["content"])
+        if prepared is not None:
+            if prepared.content is None or expected_state.get("permissions") != (path.stat().st_mode if path.exists() else None):
+                return ToolResult("CONFLICT", "The reviewed file permissions changed.")
+            after = prepared.content
+        elif operation in {"create", "replace"}:
+            after = str(args["content"]).encode("utf-8")
         else:
-            new = old.replace(str(args["old_text"]), str(args["new_text"]), 1)
-        after = new.encode("utf-8")
+            after = old.replace(str(args["old_text"]), str(args["new_text"]), 1).encode("utf-8")
         if len(after) > MAX_FILE_BYTES:
             return ToolResult("REJECTED", "New content is too large for a single edit.")
-        if before == after:
+        if path.exists() and before == after:
             return ToolResult("REJECTED", "Edit would not change the file.")
 
         checkpoint_id = f"cp-{uuid.uuid4().hex[:16]}"
@@ -572,6 +661,9 @@ class ToolRegistry:
         manifest = {
             "checkpoint_id": checkpoint_id,
             "run_id": run_id,
+            "step": step,
+            "action_id": str(step),
+            "workspace_id": workspace_identity(self.workspace.root),
             "created_at": utc_now(),
             "path": self.workspace.relative(path),
             "existed_before": path.exists(),
@@ -586,12 +678,21 @@ class ToolRegistry:
         self._write_manifest(manifest_path, manifest)
         self.store.append("CheckpointCreated", manifest, step)
 
+        if _cancel.is_set():
+            return ToolResult("CANCELLED", "Edit cancelled before writing.", checkpoint_id=checkpoint_id)
+
+        if self.workspace.resolve(str(args["path"]), file_required=True, allow_missing=True) != path:
+            return ToolResult("CONFLICT", "The reviewed path changed.", checkpoint_id=checkpoint_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         manifest["write_started"] = True
         self._write_manifest(manifest_path, manifest)
         try:
-            self._atomic_write(path, after, create=(operation == "create"), expected_before=expected_state.get("before_hash"))
+            self._atomic_write(path, after, create=(operation == "create"), expected_before=expected_state.get("before_hash"), cancel=_cancel)
         except Exception as error:
+            if _cancel.is_set():
+                return ToolResult("CANCELLED", f"Edit cancelled: {error}", checkpoint_id=checkpoint_id)
+            if isinstance(error, (RuntimeError, FileExistsError)):
+                return ToolResult("CONFLICT", "The target changed during the edit.", checkpoint_id=checkpoint_id)
             return ToolResult("FAILED", f"Atomic write failed: {error}", checkpoint_id=checkpoint_id)
 
         actual = sha256_bytes(path.read_bytes())
@@ -607,13 +708,15 @@ class ToolRegistry:
         manifest["after_hash"] = actual
         self._write_manifest(manifest_path, manifest)
         relative = self.workspace.relative(path)
+        if self.on_verified_edit is not None:
+            self.on_verified_edit(str(step), relative, checkpoint_id)
         self.store.append("EditApplied", {**manifest, "diff": preview}, step)
         return ToolResult(
             "OK", preview, changed_paths=[relative], checkpoint_id=checkpoint_id,
             verification="CONTENT_VERIFIED", metadata={"after_hash": actual},
         )
 
-    def _atomic_write(self, path: Path, content: bytes, *, create: bool, expected_before: str | None) -> None:
+    def _atomic_write(self, path: Path, content: bytes, *, create: bool, expected_before: str | None, cancel: Event | None = None) -> None:
         current_hash = sha256_file(path) if path.exists() else None
         if current_hash != expected_before:
             raise RuntimeError("file changed after preview; approval is stale")
@@ -630,15 +733,15 @@ class ToolRegistry:
             latest_hash = sha256_file(path) if path.exists() else None
             if latest_hash != expected_before:
                 raise RuntimeError("file changed while the atomic replacement was being prepared")
+            if path.resolve(strict=False) != path:
+                raise RuntimeError("edit target changed before commit")
+            if cancel is not None and cancel.is_set():
+                raise RuntimeError("edit cancelled before commit")
             if create:
-                # Hard-link creation is atomic and fails when the destination exists.
-                os.link(temporary, path)
-                temporary.unlink()
+                self._install_exclusive(temporary, path)
                 return
 
-            # Claim the old pathname before installing the replacement. The
-            # no-overwrite hard link below prevents a concurrent recreation from
-            # being overwritten between the final hash and installation.
+            # Claim the original first. Installation must preserve concurrent recreations.
             guard = path.parent / f".{path.name}.myllm-guard-{uuid.uuid4().hex}"
             last_error: OSError | None = None
             for attempt in range(3):
@@ -651,16 +754,14 @@ class ToolRegistry:
             else:
                 raise last_error or OSError("could not claim the original path")
 
-            if sha256_file(guard) != expected_before:
-                self._restore_guard_without_overwrite(path, guard)
-                raise RuntimeError("file changed before it could be claimed; replacement aborted")
             try:
-                os.link(temporary, path)
-            except OSError as error:
-                restored = self._restore_guard_without_overwrite(path, guard)
-                guard_note = "" if restored else f" Original remains at {guard}."
-                raise RuntimeError(f"replacement path was concurrently recreated.{guard_note}") from error
-            temporary.unlink()
+                if sha256_file(guard) != expected_before or (cancel is not None and cancel.is_set()):
+                    raise RuntimeError("edit cancelled or file changed before installation")
+                self._install_exclusive(temporary, path)
+            except (OSError, RuntimeError) as error:
+                if not self._restore_guard_without_overwrite(path, guard):
+                    raise RuntimeError(f"Replacement aborted. Original remains at {guard}.") from error
+                raise
             guard.unlink()
             guard = None
         finally:
@@ -668,12 +769,22 @@ class ToolRegistry:
                 temporary.unlink(missing_ok=True)
 
     @staticmethod
+    def _install_exclusive(source: Path, destination: Path) -> None:
+        """Install a sibling file without overwriting a newly created destination."""
+        if os.name == "nt":
+            # Windows rename fails if the destination exists, even on a volume
+            # that does not support hard links.
+            os.rename(source, destination)
+        else:
+            os.link(source, destination)
+            source.unlink()
+
+    @staticmethod
     def _restore_guard_without_overwrite(path: Path, guard: Path) -> bool:
         if path.exists():
             return False
         try:
-            os.link(guard, path)
-            guard.unlink()
+            ToolRegistry._install_exclusive(guard, path)
             return True
         except OSError:
             return False
@@ -687,24 +798,53 @@ class ToolRegistry:
             os.fsync(handle.fileno())
         os.replace(temporary, path)
 
-    def undo(self, run_id: str) -> ToolResult:
+    def undo(self, run_id: str, *, checkpoint_id: str | None = None) -> ToolResult:
+        if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):
+            return ToolResult("REJECTED", "Invalid run ID.")
+        if checkpoint_id is not None and (not isinstance(checkpoint_id, str) or not re.fullmatch(r"cp-[0-9a-f]{16}", checkpoint_id)):
+            return ToolResult("REJECTED", "Invalid checkpoint ID.")
         root = self.paths.snapshots / run_id
-        if not root.exists():
+        if root.is_symlink() or not root.is_dir():
             return ToolResult("REJECTED", "No checkpoint exists for this run.")
-        candidates = sorted((path for path in root.iterdir() if path.is_dir()), key=lambda path: path.stat().st_mtime, reverse=True)
+        if checkpoint_id is not None:
+            candidates = [root / checkpoint_id]
+        else:
+            candidates = sorted((path for path in root.iterdir() if path.is_dir() and not path.is_symlink()),
+                                key=lambda path: path.stat().st_mtime, reverse=True)
         for directory in candidates:
+            if directory.is_symlink() or not directory.is_dir():
+                return ToolResult("REJECTED", "Checkpoint is unavailable.")
             manifest_path = directory / "manifest.json"
-            if not manifest_path.exists():
+            if manifest_path.is_symlink() or not manifest_path.is_file():
+                if checkpoint_id is not None:
+                    return ToolResult("REJECTED", "Checkpoint manifest is unavailable.")
                 continue
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if checkpoint_id is not None and (manifest.get("run_id") != run_id or
+                    manifest.get("checkpoint_id") != checkpoint_id or
+                    manifest.get("workspace_id") != workspace_identity(self.workspace.root)):
+                return ToolResult("REJECTED", "Checkpoint ownership does not match.")
             if manifest.get("undone") or not manifest.get("write_completed") or not manifest.get("after_hash"):
+                if checkpoint_id is not None:
+                    return ToolResult("REJECTED", "Checkpoint is not active.")
                 continue
             path = self.workspace.resolve(manifest["path"], file_required=True, allow_missing=True)
+            if checkpoint_id is not None and self.workspace.relative(path) != manifest["path"]:
+                return ToolResult("CONFLICT", "The reviewed file was redirected.")
             current = sha256_bytes(path.read_bytes()) if path.exists() else None
             if current != manifest.get("after_hash"):
                 return ToolResult("CONFLICT", "Current file differs from the agent checkpoint; undo refused.")
             if manifest["existed_before"]:
-                backup = (directory / str(manifest["backup"])).read_bytes()
+                backup_path = directory / "before.bin"
+                if manifest.get("backup") != "before.bin" or backup_path.is_symlink() or not backup_path.is_file():
+                    return ToolResult("CONFLICT", "Checkpoint backup is unavailable.")
+                backup = backup_path.read_bytes()
+                if sha256_bytes(backup) != manifest.get("before_hash"):
+                    return ToolResult("CONFLICT", "Checkpoint backup differs from its recorded hash.")
+            if checkpoint_id is not None:
+                manifest["undo_started"] = True
+                self._write_manifest(manifest_path, manifest)
+            if manifest["existed_before"]:
                 self._atomic_write(path, backup, create=False, expected_before=current)
             elif path.exists():
                 # Claim the exact path entry before deleting it. A process may create a
@@ -747,6 +887,9 @@ class ToolRegistry:
         expected_state: dict[str, Any],
         _step: int,
     ) -> ToolResult:
+        started = time.monotonic()
+        if cancel.is_set():
+            return ToolResult("CANCELLED", "Check cancelled.", verification="CANCELLED", metadata={"exit_code": None, "duration_seconds": 0.0, "truncated": False})
         resolution = self.check_resolution(str(args["kind"]))
         plan = resolution.plan
         if plan is None:
@@ -797,6 +940,9 @@ class ToolRegistry:
             )
         if plan.mode == "python_compile":
             failures: list[str] = []
+            failure_size = 0
+            failures_truncated = False
+            failed = False
             cancelled = False
             for path in plan.inputs:
                 if cancel.is_set():
@@ -806,7 +952,14 @@ class ToolRegistry:
                     source = path.read_text(encoding="utf-8")
                     compile(source, str(path), "exec", dont_inherit=True)
                 except (OSError, UnicodeError, SyntaxError) as error:
-                    failures.append(f"{self.workspace.relative(path)}: {error}")
+                    failed = True
+                    message = f"{self.workspace.relative(path)}: {error}"
+                    remaining = MAX_TOOL_OUTPUT - failure_size
+                    if remaining > 0:
+                        failures.append(message[:remaining])
+                        failure_size += min(len(message) + 1, remaining)
+                    if len(message) + 1 > remaining:
+                        failures_truncated = True
             after = self._source_manifest()
             changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
             if changed:
@@ -817,10 +970,11 @@ class ToolRegistry:
                     verification="FAILED",
                 )
             if cancelled:
-                return ToolResult("CANCELLED", "Check cancelled.", verification="CANCELLED")
-            status = "FAILED" if failures else "OK"
-            verification = "FAILED" if failures else "PASSED"
-            return ToolResult(status, bounded("\n".join(failures) or "Python compilation check passed."), verification=verification)
+                return ToolResult("CANCELLED", "Check cancelled.", verification="CANCELLED", metadata={"exit_code": None, "duration_seconds": time.monotonic() - started, "truncated": False})
+            status = "FAILED" if failed else "OK"
+            verification = "FAILED" if failed else "PASSED"
+            output = "\n".join(failures) or "Python compilation check passed."
+            return ToolResult(status, bounded(output), verification=verification, metadata={"exit_code": 1 if failed else 0, "duration_seconds": time.monotonic() - started, "truncated": failures_truncated})
 
         try:
             result = self._run_subprocess(plan, cancel)
@@ -854,6 +1008,8 @@ class ToolRegistry:
             shutil.rmtree(candidate, ignore_errors=True)
 
     def _run_subprocess(self, plan: CheckPlan, cancel: Event) -> ToolResult:
+        if cancel.is_set():
+            return ToolResult("CANCELLED", "Check cancelled before launch.", verification="CANCELLED")
         environment = {
             key: value for key, value in os.environ.items()
             if not any(marker in key.upper() for marker in ("API_KEY", "TOKEN", "SECRET", "PASSWORD"))
@@ -867,32 +1023,53 @@ class ToolRegistry:
         )
         started = time.monotonic()
         timeout = 120.0
-        output = ""
-        try:
+        output_parts: list[str] = []
+        output_size = 0
+        truncated = False
+        def collect() -> None:
+            nonlocal output_size, truncated
+            assert process.stdout is not None
             while True:
+                chunk = process.stdout.read(4096)
+                if not chunk:
+                    break
+                remaining = MAX_TOOL_OUTPUT - output_size
+                if remaining > 0:
+                    kept = chunk[:remaining]
+                    output_parts.append(kept)
+                    output_size += len(kept)
+                    if self.check_output is not None:
+                        self.check_output(kept)
+                if len(chunk) > remaining:
+                    truncated = True
+        reader = Thread(target=collect, daemon=True)
+        reader.start()
+        try:
+            reason = None
+            while process.poll() is None:
                 if cancel.is_set():
                     self._terminate_tree(process)
-                    return ToolResult("CANCELLED", bounded(output + "\nCheck cancelled."), verification="CANCELLED")
+                    reason = "CANCELLED"
+                    break
                 if time.monotonic() - started > timeout:
                     self._terminate_tree(process)
-                    return ToolResult("TIMED_OUT", bounded(output + "\nCheck timed out."), verification="TIMED_OUT")
-                try:
-                    chunk, _ = process.communicate(timeout=0.2)
-                    output = chunk or output
+                    reason = "TIMED_OUT"
                     break
-                except subprocess.TimeoutExpired as pending:
-                    if pending.output:
-                        current = pending.output if isinstance(pending.output, str) else pending.output.decode("utf-8", errors="replace")
-                        if current != output and self.check_output is not None:
-                            self.check_output(bounded(current))
-                        output = current
+                time.sleep(0.05)
+            process.wait()
+            reader.join(timeout=2)
+            output = "".join(output_parts)
             code = process.returncode
-            status = "OK" if code == 0 else "FAILED"
-            verification = "PASSED" if code == 0 else "FAILED"
-            return ToolResult(status, bounded(output or ("Check passed with no output." if code == 0 else "Check failed with no output.")), verification=verification, metadata={"exit_code": code})
+            status = reason or ("OK" if code == 0 else "FAILED")
+            verification = reason or ("PASSED" if code == 0 else "FAILED")
+            if truncated:
+                output += "\n<output truncated>"
+            return ToolResult(status, output or f"Check {status.lower()} with no output.", verification=verification, metadata={"exit_code": code, "duration_seconds": time.monotonic() - started, "truncated": truncated})
         finally:
             if process.poll() is None:
                 self._terminate_tree(process)
+            if not reader.is_alive() and process.stdout is not None:
+                process.stdout.close()
 
     @staticmethod
     def _terminate_tree(process: subprocess.Popen[str]) -> None:

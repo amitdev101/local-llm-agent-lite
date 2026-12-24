@@ -1,4 +1,4 @@
-"""Read-only agent HTTP integration, scoped to one backend instance."""
+"""Local Agent runs with optional, one-action browser review."""
 from __future__ import annotations
 
 import asyncio
@@ -8,14 +8,61 @@ import secrets
 import threading
 import time
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from agent_runtime import AGENT_DEADLINE_SECONDS, AgentDeadlineExceeded, run_agent
+from agent_recovery import Recovery, UncertainWrite, bind_run
 from single_model_agent.storage import workspace_identity
+from single_model_agent.agent import ReviewProposal
+
+
+REVIEW_SECONDS = 120
+
+
+def _progress_summary(activity):
+    """Only describe completed operations. Later errors cannot undo those facts."""
+    paths = list(dict.fromkeys(
+        item["target"] for item in activity
+        if item["name"] == "edit_file" and item["status"] == "OK" and item.get("target")
+    ))
+    facts = []
+    if paths:
+        if len(paths) <= 3 and sum(map(len, paths)) <= 512:
+            facts.append(f"Saved {', '.join(paths)}.")
+        else:
+            files = "file" if len(paths) == 1 else "files"
+            facts.append(f"Saved {len(paths)} {files}. See Activity for the paths.")
+    checks = [item["target"] for item in activity if item["name"] == "run_check"
+              and item["status"] == "OK" and item.get("target")]
+    if checks:
+        facts.append(f"Completed {', '.join(checks)}.")
+    return " ".join(facts)
+
+
+@dataclass(frozen=True)
+class WorkspaceGrant:
+    expires: float
+    chat_id: str
+    root: str
+    workspace_id: str
+    model_id: str
+    chat_identity: tuple[int, int]
+    allow_edits: bool = False
+    allow_checks: bool = False
+
+
+@dataclass
+class PendingReview:
+    action_id: str
+    fingerprint: str
+    expires: float
+    decided: threading.Event = field(default_factory=threading.Event)
+    approved: bool = False
 
 
 class Strict(BaseModel):
@@ -26,6 +73,8 @@ class GrantRequest(Strict):
     path: str = Field(min_length=1, max_length=4096)
     expected_model_path: str = Field(min_length=1, max_length=4096)
     model_instance_id: str = Field(min_length=1, max_length=128)
+    allow_edits: StrictBool = False
+    allow_checks: StrictBool = False
 
 
 class RunRequest(Strict):
@@ -34,10 +83,27 @@ class RunRequest(Strict):
     expected_model_path: str = Field(min_length=1, max_length=4096)
     model_instance_id: str = Field(min_length=1, max_length=128)
     grant: str = Field(min_length=1, max_length=128)
+    resume_from: str | None = Field(None, pattern=r"^[a-f0-9-]{36}$")
+    recovery_version: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
+
+
+class RecoveryRequest(Strict):
+    grant: str = Field(min_length=1, max_length=128)
+
+
+class UndoRequest(RecoveryRequest):
+    checkpoint_id: str = Field(pattern=r"^cp-[a-f0-9]{16}$")
+    version: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class StopRequest(Strict):
     control_token: str = Field(min_length=1, max_length=128)
+
+
+class DecisionRequest(StopRequest):
+    action_id: str = Field(min_length=1, max_length=128)
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approved: StrictBool
 
 
 def check_mutation(request: Request):
@@ -90,12 +156,14 @@ class AgentService:
         token = secrets.token_urlsafe(32)
         with self.lock:
             now = time.monotonic()
-            self.grants = {k: v for k, v in self.grants.items() if v[0] > now}
+            self.grants = {k: v for k, v in self.grants.items() if v.expires > now}
             try:
                 stat = b.chat_path(chat_id).stat()
             except OSError:
                 raise HTTPException(409, "The chat changed; check access again") from None
-            self.grants[token] = (now + 120, chat_id, str(workspace.root), identity, values.model_instance_id, (stat.st_dev, stat.st_ino))
+            self.grants[token] = WorkspaceGrant(now + 120, chat_id, str(workspace.root), identity,
+                                                values.model_instance_id, (stat.st_dev, stat.st_ino),
+                                                values.allow_edits, values.allow_checks)
         return {"grant": token}
 
     def lookup(self, chat_id, request_id):
@@ -116,6 +184,62 @@ class AgentService:
             return {"status": status, "run_id": run_id, "message_id": assistant.get("message_id")}
         return {"status": "running" if run_id in active_runs else "interrupted", "run_id": run_id, "message_id": user.get("agent_message_id")}
 
+    def _consume(self, chat_id, token):
+        grant = self.grants.pop(token, None)
+        if not grant or grant.expires <= time.monotonic() or grant.chat_id != chat_id:
+            raise HTTPException(403, "Access expired. Check the folder again.")
+        return grant
+
+    def _workspace(self, grant):
+        b = self.b
+        try:
+            stat = b.chat_path(grant.chat_id).stat()
+            if (stat.st_dev, stat.st_ino) != grant.chat_identity:
+                raise ValueError("Chat changed")
+            workspace = b.resolve_workspace(grant.root, b.tool_protected_paths())
+            if not grant.workspace_id or workspace_identity(workspace.root) != grant.workspace_id:
+                raise ValueError("Workspace changed")
+        except (OSError, ValueError, RuntimeError):
+            raise HTTPException(409, "The project folder or chat changed. Check access again.") from None
+        if b.chat_view(grant.chat_id)["visibility"] != "active":
+            raise HTTPException(409, "Restore this chat first")
+        return workspace
+
+    def _inspect(self, run_id, grant, workspace):
+        b = self.b
+        try:
+            recovery = Recovery(b.DATA / "agent", run_id, grant, workspace, b.runtime.model_path,
+                                b.read_events(grant.chat_id))
+            return recovery, recovery.inspect()
+        except UncertainWrite as error:
+            raise HTTPException(409, str(error)) from None
+        except (KeyError, OSError, TypeError, ValueError, RuntimeError):
+            raise HTTPException(409, "Cannot verify this run. Check the original folder, model and file contents.") from None
+
+    def recover(self, chat_id, run_id, values):
+        r = self.b.runtime
+        with self.lock:
+            grant = self._consume(chat_id, values.grant)
+            if not r.generation_lock.acquire(blocking=False):
+                raise HTTPException(409, "Wait for the active run to finish.")
+            try:
+                with r.lifecycle_lock:
+                    self.model(r.model_path, grant.model_id)
+                    workspace = self._workspace(grant)
+                    recovery, state = self._inspect(run_id, grant, workspace)
+                    if not isinstance(values, UndoRequest):
+                        return state
+                    if not grant.allow_edits:
+                        raise HTTPException(403, "Enable Review file edits to undo a change.")
+                    if state["version"] != values.version or state["latest_checkpoint_id"] != values.checkpoint_id:
+                        raise HTTPException(409, "The latest edit changed. Review changes again.")
+                    try:
+                        return recovery.undo(values.checkpoint_id, logs_dir=getattr(self.b, "AGENT_LOGS", None))
+                    except (KeyError, OSError, TypeError, ValueError, RuntimeError):
+                        raise HTTPException(409, "Cannot verify the undo. Check the file and review changes again.") from None
+            finally:
+                r.generation_lock.release()
+
     def start(self, chat_id, values):
         b, r = self.b, self.b.runtime
         task = values.task.strip()
@@ -124,8 +248,8 @@ class AgentService:
         with self.lock:
             if any(e.get("request_id") == values.request_id for e in b.read_events(chat_id)):
                 raise HTTPException(409, "Request ID already used")
-            grant = self.grants.pop(values.grant, None)
-            if not grant or grant[0] <= time.monotonic() or grant[1] != chat_id or grant[4] != values.model_instance_id:
+            grant = self._consume(chat_id, values.grant)
+            if grant.model_id != values.model_instance_id:
                 raise HTTPException(403, "Access expired; check the folder again")
             if not r.generation_lock.acquire(blocking=False):
                 raise HTTPException(409, "A model operation is already active")
@@ -134,19 +258,20 @@ class AgentService:
                     if any(e.get("request_id") == values.request_id for e in b.read_events(chat_id)):
                         raise HTTPException(409, "Request ID already used")
                     model = self.model(values.expected_model_path, values.model_instance_id)
-                    try:
-                        stat = b.chat_path(chat_id).stat()
-                        if (stat.st_dev, stat.st_ino) != grant[5]:
-                            raise ValueError("Chat changed")
-                        workspace = b.resolve_workspace(grant[2], b.tool_protected_paths())
-                        identity = workspace_identity(workspace.root)
-                    except (OSError, ValueError, RuntimeError):
-                        raise HTTPException(409, "The project folder or chat changed; check access again") from None
-                    if identity != grant[3]:
-                        raise HTTPException(409, "The project folder changed")
-                    if b.chat_view(chat_id)["visibility"] != "active":
-                        raise HTTPException(409, "Restore this chat first")
+                    workspace = self._workspace(grant)
+                    resume_edits = None
+                    if values.resume_from or values.recovery_version:
+                        if not grant.allow_edits:
+                            raise HTTPException(403, "Enable Review file edits before resuming.")
+                        recovery, state = self._inspect(values.resume_from, grant, workspace)
+                        if (not state["can_resume"] or state["version"] != values.recovery_version
+                                or task != recovery.task):
+                            raise HTTPException(409, "The task or project changed. Review changes again.")
+                        resume_edits = [{k: edit[k] for k in ("path", "created", "undone")}
+                                        for edit in state["edits"]]
                     run_id, message_id = str(uuid.uuid4()), str(uuid.uuid4())
+                    if grant.allow_edits:
+                        bind_run(b.DATA / "agent", run_id, grant, r.model_path, values.resume_from)
                     token = secrets.token_urlsafe(32)
                     cancel = threading.Event()
                     events = queue.Queue(maxsize=128)
@@ -164,16 +289,68 @@ class AgentService:
                 raise
 
         activities = {}
+        verified = {}
+
+        def verified_edit(action_id, target, checkpoint_id):
+            # Invoked at the durable checkpoint, even if the next log write,
+            # observer, or model call fails. Checkpoint IDs stay server-side.
+            verified[checkpoint_id] = (action_id, target)
+
         def observe(item):
             if not isinstance(item, dict) or item.get("type") not in {"agent_step", "tool_activity"}:
                 return
             item = {**item, "run_id": run_id}
             if item["type"] == "tool_activity" and isinstance(item.get("id"), str):
+                if item["status"] == "DECLINED" and record.get("review_expired"):
+                    item.update(status="TIMED_OUT", output="Review expired. The action was skipped.")
                 activities[item["id"]] = {k: v for k, v in item.items() if k in {"id", "name", "status", "target"}}
+            # Leave room for all eight actions, their decisions and the terminal.
+            if (item["type"] == "agent_step" or item.get("status") == "running") and events.qsize() >= 64:
+                return
             try:
                 events.put_nowait(item)
             except queue.Full:
                 pass
+
+        def review(proposal: ReviewProposal) -> bool:
+            enabled = {"edit_file": grant.allow_edits, "run_check": grant.allow_checks}
+            if (not enabled.get(proposal.name) or proposal.workspace_id != grant.workspace_id
+                    or proposal.run_id != run_id or not proposal.output or len(proposal.output) > 65_536):
+                return False
+            with self.lock:
+                if cancel.is_set() or "pending" in record or proposal.id in activities:
+                    return False
+                pending = PendingReview(proposal.id, proposal.fingerprint, time.monotonic() + REVIEW_SECONDS)
+                item = {"type": "tool_activity", "run_id": run_id, "id": proposal.id, "name": proposal.name,
+                        "status": "approval", "target": proposal.target}
+                try:
+                    events.put_nowait({**item, "output": proposal.output, "fingerprint": proposal.fingerprint})
+                except queue.Full:
+                    return False
+                record["pending"] = pending
+                activities[proposal.id] = item
+            try:
+                while not cancel.is_set():
+                    remaining = pending.expires - time.monotonic()
+                    if remaining <= 0 or pending.decided.wait(min(remaining, 0.1)):
+                        break
+                with self.lock:
+                    if cancel.is_set() or not pending.decided.is_set():
+                        record["review_expired"] = not cancel.is_set()
+                        return False
+                    if not pending.approved:
+                        return False
+                    try:
+                        current = b.chat_path(chat_id).stat()
+                        return ((current.st_dev, current.st_ino) == grant.chat_identity
+                                and r.model_instance_id == grant.model_id and r.llm is model
+                                and b.chat_view(chat_id)["visibility"] == "active"
+                                and workspace_identity(workspace.root) == grant.workspace_id)
+                    except (OSError, ValueError, RuntimeError, HTTPException):
+                        return False
+            finally:
+                with self.lock:
+                    record.pop("pending", None)
 
         def saved_activity():
             return [
@@ -189,8 +366,13 @@ class AgentService:
                 if not cancel.is_set():
                     result = run_agent(
                         r, workspace, task, data_dir=b.DATA / "agent", run_id=run_id,
+                        logs_dir=getattr(b, "AGENT_LOGS", None),
                         cancel_event=cancel, expected_model=model,
                         expected_model_path=r.model_path, observer=observe, reserved=True,
+                        on_verified_edit=verified_edit,
+                        allow_edits=grant.allow_edits, allow_checks=grant.allow_checks,
+                        **({"resume_edits": resume_edits} if resume_edits is not None else {}),
+                        review=review if grant.allow_edits or grant.allow_checks else None,
                     )
                     state = getattr(result.state, "value", str(result.state))
             except AgentDeadlineExceeded:
@@ -200,10 +382,19 @@ class AgentService:
 
             # Serialize stop and finalization: a successful stop before persistence wins.
             with self.lock:
+                for action_id, target in verified.values():
+                    if activities.get(action_id, {}).get("status") != "OK":
+                        observe({"type": "tool_activity", "id": action_id, "name": "edit_file",
+                                 "status": "OK", "target": target})
+                activity = saved_activity()
+                progress = _progress_summary(activity)
                 if state == "TIMED_OUT" and not record.get("stopped_by_user"):
                     status, answer, references = "error", "", []
-                    message = (f"Agent reached the {AGENT_DEADLINE_SECONDS}-second time limit. "
-                               "Try a narrower question or name a specific file.")
+                    message = f"Agent reached the {AGENT_DEADLINE_SECONDS}-second time limit."
+                    if progress:
+                        message = f"{progress} {message}"
+                    else:
+                        message += " Try a narrower question or name a specific file."
                     details = {"error": message}
                     terminal = {"type": "error", "run_id": run_id, "message": message, "code": "timeout"}
                 elif cancel.is_set() or state == "INTERRUPTED":
@@ -219,8 +410,28 @@ class AgentService:
                 else:
                     status, answer, references = "error", "", []
                     conflict = state == "CONFLICT"
-                    message = ("The project changed during the run." if conflict else
-                               "The agent could not verify enough project evidence to answer.")
+                    last = next(reversed(activities.values()), {})
+                    reason = last.get("status")
+                    if conflict:
+                        message = "The project changed. Review a fresh proposal before trying again."
+                    elif getattr(result, "failure_code", None) == "invalid_model_response":
+                        message = "The model could not produce a valid response."
+                    elif reason == "TIMED_OUT":
+                        message = "Review expired. The action was skipped." if record.get("review_expired") else "The check timed out."
+                    elif reason == "DECLINED":
+                        message = "The proposed action was declined."
+                    elif reason == "UNAVAILABLE":
+                        message = "No registered check is available for this project."
+                    elif reason == "FAILED" and last.get("name") == "run_check":
+                        message = "The project check failed. See Activity for details."
+                    elif reason == "REJECTED" and last.get("name") in {"edit_file", "run_check"}:
+                        message = "Agent could not prepare a complete review. The action was skipped."
+                    elif progress:
+                        message = "The agent stopped before finishing the task."
+                    else:
+                        message = "The agent could not verify enough project evidence to answer."
+                    if progress:
+                        message = f"{progress} {message}"
                     details = {"error": message}
                     terminal = {"type": "error", "run_id": run_id, "message": message,
                                 "code": "conflict" if conflict else "agent_failed"}
@@ -229,11 +440,11 @@ class AgentService:
                         "type": "assistant", "content": answer, "status": status,
                         "message_id": message_id, "request_id": values.request_id,
                         "mode": "agent", "run_id": run_id, "references": references,
-                        "tool_activity": saved_activity(), **details,
+                        "tool_activity": activity, **details,
                     })
                 except Exception:
                     terminal = {"type": "error", "run_id": run_id,
-                                "message": "The agent could not save the result.",
+                                "message": (progress + " The agent could not save the result.").strip(),
                                 "code": "agent_failed"}
                 finally:
                     with r.lifecycle_lock:
@@ -294,11 +505,27 @@ class AgentService:
 
         return AgentResponse(stream(), media_type="application/x-ndjson")
 
+    def _controlled_run(self, chat_id, run_id, token):
+        run = self.runs.get(run_id)
+        if not run or run["chat"] != chat_id or not token.isascii() or not secrets.compare_digest(run["token"], token):
+            raise HTTPException(404, "Run not found")
+        return run
+
+    def decide(self, chat_id, run_id, values: DecisionRequest):
+        with self.lock:
+            run = self._controlled_run(chat_id, run_id, values.control_token)
+            pending = run.get("pending")
+            if (not pending or run["cancel"].is_set() or pending.decided.is_set()
+                    or pending.expires <= time.monotonic() or values.action_id != pending.action_id
+                    or not secrets.compare_digest(pending.fingerprint, values.fingerprint)):
+                raise HTTPException(409, "The proposal is no longer available for review")
+            pending.approved = values.approved
+            pending.decided.set()
+        return {"accepted": True}
+
     def stop(self, chat_id, run_id, token):
         with self.lock:
-            run = self.runs.get(run_id)
-            if not run or run["chat"] != chat_id or not token.isascii() or not secrets.compare_digest(run["token"], token):
-                raise HTTPException(404, "Run not found")
+            run = self._controlled_run(chat_id, run_id, token)
             run["stopped_by_user"] = True
             run["cancel"].set()
             run["gate"].set()

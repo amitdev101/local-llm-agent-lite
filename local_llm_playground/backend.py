@@ -34,7 +34,10 @@ from token_usage import TokenUsageStore
 from model_downloads import DownloadError, ModelDownloads, repository_id
 from searxng_local import LocalSearxng, URL as DOCKER_SEARXNG_URL
 from searxng_native import NativeSearxng, URL as NATIVE_SEARXNG_URL, unsupported_reason as native_searxng_unsupported
-from agent_http import AgentService, GrantRequest, RunRequest, StopRequest, check_mutation
+from agent_http import (AgentService, DecisionRequest, GrantRequest, RecoveryRequest, RunRequest,
+                        StopRequest, UndoRequest, check_mutation)
+from agent_recovery import decorate_latest, forget_bindings
+from single_model_agent.storage import daily_log_base
 from workspace_tools import (
     ToolAccess, ToolApproval, WorkspaceTools, approvals, resolve_workspace, tool_instructions, tool_schema, undo_edit,
 )
@@ -46,6 +49,7 @@ FRONTEND = ROOT / "frontend" / "dist"
 DATA = ROOT / "data"
 CHATS = DATA / "chats"
 LOGS = ROOT / "logs"
+AGENT_LOGS = PROJECT_ROOT / "single_model_agent" / "single_model_agent_data" / "logs"
 CONFIG = DATA / "config.json"
 MODEL_CAPABILITIES = ROOT / "model_capabilities.json"
 MAX_PDF_BYTES = 10 * 1024 * 1024
@@ -55,13 +59,31 @@ MAX_ATTACHMENT_TEXT = 64 * 1024
 for directory in (CHATS, LOGS):
     directory.mkdir(parents=True, exist_ok=True)
 
-log_file = LOGS / f"playground-{datetime.now():%Y-%m-%d-%H%M%S}.log.txt"
+class PlaygroundLogHandler(logging.Handler):
+    """Start a new file on the first message of each local day."""
+
+    def __init__(self, directory: Path):
+        super().__init__()
+        self.directory = directory
+        self.day = None
+
+    def emit(self, record):
+        try:
+            local = datetime.fromtimestamp(record.created)
+            if self.day != local.date():
+                self.path = daily_log_base(self.directory, local, "playground").with_suffix(".log.txt")
+                self.day = local.date()
+            with self.path.open("a", encoding="utf-8") as handle:
+                handle.write(self.format(record) + "\n")
+        except Exception:
+            self.handleError(record)
+
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
     datefmt="%H:%M:%S",
-    handlers=[logging.FileHandler(log_file, encoding="utf-8"),
-              logging.StreamHandler()],
+    handlers=[PlaygroundLogHandler(LOGS), logging.StreamHandler()],
 )
 logger = logging.getLogger("playground")
 settings_lock = threading.Lock()
@@ -186,7 +208,18 @@ def read_events(chat_id: str) -> list[dict]:
                 events.append(value)
         except json.JSONDecodeError:
             continue
-    return events
+    # Fold private corrections into the original turn. They are not extra chat
+    # events and must never appear as unknown record types in a backup.
+    corrections = [e for e in events if e.get("type") == "agent_reconciled"]
+    if not corrections:
+        return events
+    turns = {(e.get("run_id"), e.get("message_id")): e for e in events
+             if e.get("type") == "assistant" and e.get("mode") == "agent"}
+    for event in corrections:
+        turn = turns.get((event.get("run_id"), event.get("message_id")))
+        if turn is not None and isinstance(event.get("tool_activity"), list):
+            turn["tool_activity"] = event["tool_activity"]
+    return [e for e in events if e.get("type") != "agent_reconciled"]
 
 
 def agent_history_fields(row: dict) -> dict:
@@ -224,8 +257,10 @@ def agent_history_fields(row: dict) -> dict:
         activity_ids = set()
         for item in activity:
             if (not isinstance(item, dict) or any(not isinstance(item.get(k), str) or not item[k] or len(item[k]) > 128 or any(ord(c) < 32 for c in item[k]) for k in ("id", "name", "status"))
-                    or item["id"] in activity_ids or item["name"] not in ("list_files", "search", "read_file")
-                    or item["status"] not in ("running", "OK", "FAILED", "REJECTED", "CANCELLED")):
+                    or item["id"] in activity_ids or item["name"] not in ("list_files", "search", "read_file", "edit_file", "run_check")
+                    or item["status"] not in ("running", "OK", "FAILED", "REJECTED", "CANCELLED", "CONFLICT",
+                                               "DECLINED", "UNAVAILABLE", "TIMED_OUT", "UNDONE")
+                    or (item["status"] == "UNDONE" and item["name"] != "edit_file")):
                 raise ValueError("Invalid agent activity")
             activity_ids.add(item["id"])
             entry = {k: item[k] for k in ("id", "name", "status")}
@@ -245,6 +280,21 @@ def agent_history_fields(row: dict) -> dict:
     return {key: value for key, value in result.items() if key in allowed}
 
 
+def reconcile_agent_activity(chat_id: str) -> None:
+    """Persist only verified display changes. Recovery authority stays private."""
+    with chat_lock:
+        for turn in read_events(chat_id):
+            if turn.get("type") != "assistant" or turn.get("mode") != "agent":
+                continue
+            original = turn.get("tool_activity", [])
+            candidate = {**turn, "tool_activity": [dict(item) for item in original]}
+            decorate_latest(DATA / "agent", chat_path(chat_id), chat_id, [candidate])
+            if candidate["tool_activity"] != original:
+                activity = agent_history_fields(candidate)["tool_activity"]
+                append_event(chat_id, {"type": "agent_reconciled", "run_id": turn["run_id"],
+                                       "message_id": turn["message_id"], "tool_activity": activity})
+
+
 def recover_agent_history() -> None:
     """Record abandoned Agent runs once, without restoring their authority."""
     with chat_lock:
@@ -258,6 +308,7 @@ def recover_agent_history() -> None:
                         continue
                     append_event(path.stem, {"type": "assistant", "content": "", "status": "interrupted", "message_id": message_id, "request_id": event.get("request_id"), "mode": "agent", "run_id": run_id, "references": [], "tool_activity": []})
                     terminal.add((run_id, message_id))
+                reconcile_agent_activity(path.stem)
             except Exception:
                 logger.exception("Could not recover Agent history in %s", path)
 
@@ -370,7 +421,8 @@ class ModelRuntime:
                 model_path = ""
             return {"status": "generating" if state == "ready" and self.generation_lock.locked() else state,
                     "active_chat_id": self.active_chat_id,
-                    "agent": {"version": 1, "access": "read", "model_instance_id": self.model_instance_id if model_path else None, "active_run_id": self.agent_run_id},
+                    "agent": {"version": 1, "access": "read", "reviewable": ["edit_file", "run_check"],
+                              "model_instance_id": self.model_instance_id if model_path else None, "active_run_id": self.agent_run_id},
                     "model_path": model_path, **model_thinking_settings(model_path),
                     "loaded_settings": dict(self.loaded_settings) if model_path else {}, "error": self.error,
                     "auto_load_suppressed": self.auto_load_suppressed,
@@ -840,6 +892,30 @@ def agent_lookup(chat_id: str, request_id: str):
     return agent_service.lookup(chat_id, request_id)
 
 
+@app.post("/api/chats/{chat_id}/agent/runs/{run_id}/recovery")
+def agent_recovery(chat_id: str, run_id: str, values: RecoveryRequest, request: Request):
+    check_mutation(request)
+    return agent_service.recover(chat_id, run_id, values)
+
+
+@app.post("/api/chats/{chat_id}/agent/runs/{run_id}/undo")
+def agent_undo(chat_id: str, run_id: str, values: UndoRequest, request: Request):
+    check_mutation(request)
+    result = agent_service.recover(chat_id, run_id, values)
+    try:
+        reconcile_agent_activity(chat_id)
+    except (OSError, HTTPException, ValueError):
+        # Undo already succeeded. Startup will retry the history correction.
+        logger.exception("Could not update saved Agent activity after undo")
+    return result
+
+
+@app.post("/api/chats/{chat_id}/agent/runs/{run_id}/decisions")
+def agent_decision(chat_id: str, run_id: str, values: DecisionRequest, request: Request):
+    check_mutation(request)
+    return agent_service.decide(chat_id, run_id, values)
+
+
 @app.post("/api/chats/{chat_id}/agent/runs/{run_id}/stop")
 def agent_stop(chat_id: str, run_id: str, values: StopRequest, request: Request):
     check_mutation(request)
@@ -1123,7 +1199,9 @@ def create_chat(request: ChatCreate) -> dict:
 
 @app.get("/api/chats/{chat_id}")
 def get_chat(chat_id: str) -> dict:
-    return chat_view(chat_id)
+    chat = chat_view(chat_id)
+    decorate_latest(DATA / "agent", chat_path(chat_id), chat_id, chat["messages"])
+    return chat
 
 
 @app.post("/api/chats/{chat_id}/branch")
@@ -1268,7 +1346,9 @@ def delete_chat(chat_id: str) -> dict:
         with chat_lock:
             usage_store.snapshot(CHATS)
             try:
+                stat, events = path.stat(), read_events(chat_id)
                 path.unlink()
+                forget_bindings(DATA / "agent", chat_id, stat, events)
             except FileNotFoundError as error:
                 raise HTTPException(404, "Chat not found") from error
     finally:
@@ -1300,6 +1380,38 @@ def estimate_prompt_tokens(messages: list[dict]) -> int:
 def tool_protected_paths() -> tuple[Path, ...]:
     return (DATA, LOGS, PROJECT_ROOT / "single_model_agent" / "single_model_agent_data",
             PROJECT_ROOT / ".myllm", PROJECT_ROOT / ".codex", PROJECT_ROOT / ".agents", local_searxng.directory)
+
+
+class WorkspacePreference(BaseModel):
+    path: str | None = Field(default=None, max_length=4096)
+
+
+@app.post("/api/workspace-tools/preferred")
+def preferred_workspace(preference: WorkspacePreference, request: Request) -> dict:
+    """Resolve a remembered path. Only the fixed default may be created."""
+    check_mutation(request)
+    protected = tool_protected_paths()
+    default = PROJECT_ROOT / "workspaceLLM"
+    remembered = Path(preference.path) if preference.path else None
+    if remembered is not None and remembered != default:
+        try:
+            workspace = resolve_workspace(preference.path, protected)
+        except (FileNotFoundError, NotADirectoryError, ValueError):
+            pass
+        except (OSError, RuntimeError) as error:
+            raise HTTPException(400, "Cannot access this workspace. Choose another folder.") from error
+        else:
+            return {"path": str(workspace.root), "fallback": False}
+
+    try:
+        using_existing = remembered == default and default.is_dir()
+        default.mkdir(exist_ok=True)
+        workspace = resolve_workspace(str(default), protected)
+        if workspace.root != default:
+            raise ValueError("The default folder must not redirect to another location.")
+    except (OSError, ValueError, RuntimeError) as error:
+        raise HTTPException(400, "Cannot open workspaceLLM. Enter another project folder.") from error
+    return {"path": str(workspace.root), "fallback": not using_existing}
 
 
 @app.post("/api/workspace-tools/folder")

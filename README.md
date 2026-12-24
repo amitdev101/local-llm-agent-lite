@@ -279,7 +279,8 @@ values afterward in Settings.
 - 💬 Direct model conversation logs: `model_chat_logs/<date>/`
 - 🌐 Playground conversations: `local_llm_playground/data/chats/*.jsonl`
 - ⚙️ Playground settings: `local_llm_playground/data/config.json`
-- 📝 Playground logs: `local_llm_playground/logs/`
+- 📝 [Browser and terminal Agent logs](local_llm_playground/frontend/README.md#find-agent-logs) are in `single_model_agent/single_model_agent_data/logs/YYYY-MM-DD/`
+- 📝 Playground server logs are in `local_llm_playground/logs/YYYY-MM-DD/`
 - 🤖 Models: `models/*.gguf`
 
 ## 🛡️ Safety

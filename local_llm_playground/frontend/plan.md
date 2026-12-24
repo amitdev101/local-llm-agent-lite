@@ -2,7 +2,7 @@
 
 **Revision 11 · Fieldwork is the default browser client**
 
-Fieldwork supports [local syntax highlighting](./code-highlighting-plan.md) in completed replies, chat history and answer comparisons. [Read-only Agent mode](./README.md#ask-agent-about-a-project) uses the loaded model to answer project questions with file and line references. Its [integration plan](./agent-plan.md) tracks the next stages. The plan below records the original chat, workspace tools and rollout decisions for stages 1–6.
+Fieldwork supports [local syntax highlighting](./code-highlighting-plan.md) in completed replies, chat history and answer comparisons. [Agent mode](./README.md#ask-agent-about-a-project) uses the loaded model to answer project questions and can [propose edits and project checks](./README.md#review-edits-and-checks). Its [integration plan](./agent-plan.md) tracks the next stages. The plan below records the original chat, workspace tools and rollout decisions for stages 1–6.
 
 The [live app](./README.md) is now the default at [`/`](http://127.0.0.1:8000/) and [`/frontend/`](http://127.0.0.1:8000/frontend/). Running `python local_llm_playground/main.py` opens `/frontend/`. The existing `--frontend2` flag remains compatible. Use `--classic` to open the original playground at [`/classic/`](http://127.0.0.1:8000/classic/). Both clients share the same FastAPI server and saved conversations.
 

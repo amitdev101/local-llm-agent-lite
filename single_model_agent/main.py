@@ -480,6 +480,7 @@ def show_system_information(args: argparse.Namespace, model: Path | None) -> Non
     print(f"Maximum steps   : {args.max_steps}")
     print(f"Output limit    : {display_value(args.max_output_tokens, 'unlimited')}")
     print(f"Runtime data    : {data_dir}")
+    print(f"Agent logs      : {(data_dir if args.data_dir else HERE / 'single_model_agent_data') / 'logs'}")
     print(f"Build checks    : {build_status_summary(args)}")
     print(f"Saved config    : {LAUNCHER_CONFIG}")
     input("\nPress Enter to return...")
@@ -628,6 +629,7 @@ def make_agent(args: argparse.Namespace, model: Path) -> SingleModelAgent:
         model_path=model,
         workspace=args.workspace,
         data_dir=args.data_dir,
+        logs_dir=None if args.data_dir else HERE / "single_model_agent_data" / "logs",
         context_size=args.context,
         temperature=args.temperature,
         max_output_tokens=args.max_output_tokens,

@@ -33,7 +33,7 @@ Wait for the browser to open. You can also visit [Fieldwork](http://127.0.0.1:80
 
 FastAPI serves only Fieldwork’s compiled `frontend/dist/` at its browser path. The classic client uses `/assets/`. Existing `/frontend2/` bookmarks and browser preferences continue to work.
 
-To [ask Agent about a local project](frontend/README.md#ask-agent-about-a-project), load a model in Fieldwork, switch from **Chat** to **Agent** and connect a folder. Agent can search and read files, cite the lines it used and return to Chat with the same model. Its workspace access is read-only.
+To [ask Agent about a local project](frontend/README.md#ask-agent-about-a-project), load a model in Fieldwork, switch from **Chat** to **Agent** and connect a folder. Agent can search and read files, cite the lines it used and return to Chat with the same model. Access starts read-only. Enable [reviewed edits and checks](frontend/README.md#review-edits-and-checks) separately in the folder picker.
 
 ## What the launcher sets up
 
@@ -204,7 +204,8 @@ Usage is stored locally in `data/token_usage.jsonl`, survives restarts, and rema
 | Token usage ledger | `local_llm_playground/data/token_usage.jsonl` |
 | Drafts, unsent response preferences, appearance, last-opened chat | This browser's local storage |
 | Custom profiles, saved prompts, reading and send preferences | This browser's local storage |
-| Logs | `local_llm_playground/logs/` |
+| [Agent timelines and event logs](frontend/README.md#find-agent-logs) | `single_model_agent/single_model_agent_data/logs/YYYY-MM-DD/` |
+| Playground server logs | `local_llm_playground/logs/YYYY-MM-DD/` |
 
 Configured Qwen models use `/think` or `/no_think`. Configured LFM3-1.7B models start with Thinking on and use their chat template to control it. Reasoning appears in a collapsed section, and copying an answer or exporting Markdown includes the answer text. See [Thinking support](docs/model-capabilities.md#thinking-states).
 

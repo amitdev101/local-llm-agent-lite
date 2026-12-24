@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -22,6 +23,7 @@ CRITICAL_EVENTS = {
     "EditApplied",
     "EditRolledBack",
     "RunInterrupted",
+    "RunTimedOut",
     "RunCompleted",
     "RunFailed",
 }
@@ -34,6 +36,39 @@ SECRET_PATTERNS = (
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def daily_log_base(directory: Path, local: datetime, name: str) -> Path:
+    """Use a Windows-safe local clock and keep logs sortable within each day."""
+    folder = directory / local.strftime("%Y-%m-%d")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / (local.strftime("%H-%M-%S-%f")[:-3] + "-" + name)
+
+
+def _private_diagnostics(event: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Allow operational facts only. Model text and tool arguments are untrusted."""
+    metrics = {
+        "RunStarted": ("context_size", "max_output_tokens"),
+        "ContextPrepared": ("estimated_tokens", "message_count"),
+        "ModelStarted": ("output_limit",),
+        "ModelResponse": ("duration_ms", "first_token_ms"),
+        "ToolOutput": ("duration_ms",),
+        "ToolFailed": ("duration_ms",),
+        "RunTimedOut": ("deadline_seconds",),
+    }
+    result = {key: payload[key] for key in metrics.get(event, ()) if type(payload.get(key)) in (int, float)}
+    for key, allowed in (
+        ("tool", ("list_files", "read_file", "search", "edit_file", "run_check", "finish")),
+        ("kind", ("FinalMessage", "ToolCall")),
+        ("attempt", ("normal", "format_recovery")),
+        ("status", ("OK", "FAILED", "REJECTED", "CONFLICT", "CANCELLED", "PASSED", "TIMED_OUT", "UNAVAILABLE")),
+        ("state", ("COMPLETED", "FAILED", "CONFLICT", "INTERRUPTED")),
+    ):
+        if payload.get(key) in allowed:
+            result[key] = payload[key]
+    if event == "ParseFailed":
+        result["reason"] = "invalid_model_output_format"
+    return result
 
 
 def new_id(prefix: str) -> str:
@@ -86,7 +121,7 @@ class DataPaths:
     temporary: Path
 
     @classmethod
-    def create(cls, override: str | Path | None = None) -> "DataPaths":
+    def create(cls, override: str | Path | None = None, *, logs_dir: Path | None = None) -> "DataPaths":
         if override:
             root = Path(override).expanduser().resolve()
         else:
@@ -94,7 +129,7 @@ class DataPaths:
 
         paths = cls(
             root=root,
-            logs=root / "logs",
+            logs=logs_dir.expanduser().resolve() if logs_dir else root / "logs",
             runs=root / "runs",
             sessions=root / "sessions",
             snapshots=root / "snapshots",
@@ -133,10 +168,15 @@ class EventStore:
         session_dir.mkdir(parents=True, exist_ok=True)
         self.run_file = paths.runs / f"{self.run_id}.jsonl"
         self.session_file = session_dir / f"{self.session_id}.jsonl"
-        day = datetime.now().strftime("%Y-%m-%d")
-        log_dir = paths.logs / day
-        log_dir.mkdir(parents=True, exist_ok=True)
-        self.text_log = log_dir / f"{self.run_id}.log.txt"
+        self._log_day = None
+        self._select_log(datetime.now().astimezone())
+
+    def _select_log(self, local: datetime) -> None:
+        if self._log_day != local.date():
+            base = daily_log_base(self.paths.logs, local, f"agent-{self.run_id}")
+            self.text_log = base.with_suffix(".log.txt")
+            self.event_log = base.with_suffix(".jsonl")
+            self._log_day = local.date()
 
     def append(self, event_type: str, payload: dict[str, Any] | None = None, step: int = 0) -> dict[str, Any]:
         with self._lock:
@@ -154,13 +194,20 @@ class EventStore:
                 "workspace": str(self.workspace),
                 "model": self.model,
                 "step": step,
-                "payload": {} if self.private else redact(payload or {}),
+                "payload": _private_diagnostics(event_type, payload or {}) if self.private else redact(payload or {}),
             }
             line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
             critical = event_type in CRITICAL_EVENTS
             self._append_line(self.run_file, line, critical)
             self._append_line(self.session_file, line, critical)
-            self._append_text(record, critical)
+            local = datetime.fromisoformat(record["timestamp"]).astimezone()
+            self._select_log(local)
+            # Recovery and session readers use their stable paths above. The daily
+            # JSONL is a separate diagnostic copy that can be moved or removed.
+            self._append_line(self.event_log, line, critical)
+            self._append_text(record, critical, local)
+            if self.private and event_type == "RunStarted":
+                logging.getLogger(__name__).info("Agent log: %s", self.text_log)
             self.parent_event_id = event_id
             return record
 
@@ -172,16 +219,13 @@ class EventStore:
             if durable:
                 os.fsync(handle.fileno())
 
-    def _append_text(self, record: dict[str, Any], durable: bool) -> None:
+    def _append_text(self, record: dict[str, Any], durable: bool, local: datetime) -> None:
         payload = json.dumps(record["payload"], ensure_ascii=False)
         if len(payload) > 4000:
             payload = payload[:4000] + "…"
-        line = f"{record['timestamp']} [{record['type']}] step={record['step']} {payload}\n"
-        with self.text_log.open("a", encoding="utf-8", newline="") as handle:
-            handle.write(line)
-            handle.flush()
-            if durable:
-                os.fsync(handle.fileno())
+        details = "" if payload == "{}" else " " + payload
+        line = f"{local.isoformat(timespec='milliseconds')} [{record['type']}] step={record['step']}{details}\n"
+        self._append_line(self.text_log, line, durable)
 
     def archive_messages(self, messages: list[dict[str, str]], reason: str) -> Path:
         if self.private:
